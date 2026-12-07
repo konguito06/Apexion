@@ -11,6 +11,7 @@ Routes backed by OpenF1 SHALL take the app's `year`, `event` (the event name fro
 - `session` SHALL accept the names `Qualifying`, `Sprint Qualifying`, `Sprint Shootout`, `Sprint` and `Race`, and the codes `Q`, `SQ`, `SS`, `S` and `R`. The default is `R`. `Sprint Qualifying` and `Sprint Shootout` SHALL both match whichever of the two the weekend held.
 - Practice sessions SHALL return 422 with a `detail` saying that practice sessions are not supported yet. Any other unknown value SHALL return 422.
 - A supported session type that the weekend did not hold SHALL return 404.
+- A cancelled meeting or session SHALL return 404 with a `detail` saying it was cancelled. When a held meeting and a cancelled one share a name, the held one SHALL be used.
 
 #### Scenario: Race of a 2026 event
 - **WHEN** a client requests data for year 2026, event "Las Vegas Grand Prix" and session "Race"

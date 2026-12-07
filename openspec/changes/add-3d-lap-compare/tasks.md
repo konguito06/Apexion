@@ -1,6 +1,6 @@
 ## 1. Check the data first
 
-- [ ] 1.1 Spike with a throwaway script (not committed) on Las Vegas 2026 race, Monaco 2024 qualifying, Spa 2023 race and Suzuka 2025 qualifying. For each, fetch the MultiViewer outline and the two fastest laps' OpenF1 positions, then measure the share of samples within 6 m of the outline, the side-to-side spread between laps, and the elevation range. Record the numbers in design.md, and adjust D9 if the side-to-side noise is large.
+- [x] 1.1 Spike with a throwaway script (not committed) on Las Vegas 2026 race, Monaco 2024 qualifying, Spa 2023 race and Suzuka 2025 qualifying. For each, fetch the MultiViewer outline and the two fastest laps' OpenF1 positions, then measure the share of samples within 6 m of the outline, the side-to-side spread between laps, and the elevation range. Record the numbers in design.md, and adjust D9 if the side-to-side noise is large. Done 2026-12-07: see design.md, Spike results. Positions follow one reference line, so D9 is now centreline only and D4 builds the centreline from the session's laps.
 
 ## 2. OpenF1 client
 
@@ -17,11 +17,17 @@
 
 ## 3. Track geometry
 
-- [ ] 3.1 Build the centreline from the MultiViewer outline: decimetres to metres, a closed spline resampled every 1 m, travel direction from lap samples, and the start/finish line from lap start and end positions. Pytest on a synthetic oval: closure, spacing of 2 m or less, start point, and a reversed input.
-- [ ] 3.2 Add the lap-position fallback for when MultiViewer fails (`outline_source` `lap_positions`, no corners). Pytest.
-- [ ] 3.3 Add elevation: median per metre, smoothing, a 20 % gradient clamp, lowest point at 0, and `elevation_source`. Pytest for a hill, a flat track and missing `z`.
-- [ ] 3.4 Add curvature, corners (projected distance, `side`, ordering) and the start/finish heading. Pytest with fixture corners on a synthetic track that has one left and one right bend.
-- [ ] 3.5 Add `GET /api/sessions/{year}/{event}/track` with the disk cache under `backend/.cache/track/`, the honesty fields, and 404/422/503 responses. API tests, including the 95 % alignment check and the 2 % length check on a synthetic lap.
+- [ ] 3.1 Build the centreline from the session's laps:
+  - pick the three fastest clean laps (a lap time, not pit-in or pit-out), from different drivers where possible, and fetch their `/location`;
+  - decimetres to metres, a provisional line from the fastest lap, windowed projection of all three laps onto it, and the median lateral offset per metre;
+  - close the merged points, fit a closed centripetal Catmull-Rom spline and resample every 1 m;
+  - start/finish line from the median of the lap-start crossings.
+
+  Pytest on a synthetic oval with three noisy laps: closure, spacing of 2 m or less, start point, and a figure-eight track that crosses itself.
+- [ ] 3.2 Handle thin position data: skip clean laps without position samples and build from the rest, fall back to the same driver's laps when fewer than three drivers have clean laps, and raise a not-found error when no clean lap has positions, with a `detail` saying the session has no position data to build the track from. Pytest for one lap missing, a single driver, and no positions at all.
+- [ ] 3.3 Add elevation from the same laps' `z`: median per metre, a 50 m running median, a 20 % gradient clamp, lowest point at 0, and `elevation_source`. Pytest for a hill, a flat track, missing `z`, and a one-sample drop at a crossover.
+- [ ] 3.4 Add curvature, the start/finish heading, and corners and `rotation_deg` from MultiViewer: corner position projected onto the centreline, `side`, ordering and `corners_source`. When MultiViewer fails: no corners, `rotation_deg` 0 and `corners_source` `none`. Pytest with fixture corners on a synthetic track that has one left and one right bend, and with MultiViewer failing.
+- [ ] 3.5 Add `GET /api/sessions/{year}/{event}/track` with the disk cache under `backend/.cache/track/`, the honesty fields, and 404/422/503 responses. The route fetches the three laps' `/location` through the OpenF1 client, so those responses are cached like the rest. A track with `corners_source` `none` is kept in memory for 10 minutes and never written to disk. API tests on synthetic laps: 95 % of the fastest lap within 1 m, `length_m` within 2 % of the speed-integrated distance, 404 with no positions, and a MultiViewer outage that is not cached on disk and gains corners on a rebuild.
 
 ## 4. Lap traces
 
@@ -36,10 +42,12 @@
 - [ ] 4.3 Build one lap's trace:
   - samples for the lap window ±2 s, unit conversion and lap-relative `t_s`;
   - distance by windowed projection, negative before the line and never decreasing;
-  - a glitch filter whose dropped count goes in `notes`;
-  - channel availability.
+  - a glitch filter whose dropped count goes in `notes`: samples implying more than 400 km/h, and samples more than three track widths from the centreline on laps not labelled `pit_in` or `pit_out`;
+  - on pit laps, far samples kept with `pit_lane: true`, their distance still projected and never decreasing;
+  - brake 1 when the source value is above 0, else 0;
+  - channel availability and the fixed `notes` (brake on/off, sample rate, single reference line, ±0.1 s along the track).
 
-  Pytest for a dropout, a glitch, a standing start and a track that crosses itself.
+  Pytest for a dropout, a glitch, a pit-in lap entering the pit lane, a brake value of 104, a standing start and a track that crosses itself.
 - [ ] 4.4 Detect driving events on the source car samples, with corner association and `uncertainty_m`. Pytest for a braking zone, a single-sample blip, a lift without braking, and a track without corners.
 - [ ] 4.5 Add `GET /api/sessions/{year}/{event}/lap-traces/{driver}/{lap}` with `detection_rules`, `notes` and provenance. API tests for 200, an unknown driver or lap (404), an incomplete lap (404), and DRS unavailable in 2026.
 
@@ -65,8 +73,14 @@
 
 ## 7. Cars and motion
 
-- [ ] 7.1 Write the placement helpers: distance and lateral offset at a given time, time at a given distance (binary search), detection of gaps over 1.0 s, heading from the tangent, and channel values at a given time. Vitest for lap wrap, gaps, negative distance at a standing start, and the distance-mode inversion.
-- [ ] 7.2 Add the stand-in car (primitives, team colour, driver and lap label) driven by the helpers, and hide it with "no data" during gaps.
+- [ ] 7.1 Write the placement helpers:
+  - distance at a given time, and the car's place at `centreline(distance)` with no lateral offset;
+  - time at a given distance (binary search);
+  - the hide rule: "no data" when the nearest position sample is more than 1.0 s away (so only inside gaps longer than 2 s), and "in pit lane" when it has `pit_lane` true;
+  - heading from the tangent, channel values at a given time, and the 6 m overlap check.
+
+  Vitest for lap wrap, a 1.5 s gap (shown) and a 3 s gap (hidden in the middle), a pit-lane sample, two cars 3 m apart, negative distance at a standing start, and the distance-mode inversion.
+- [ ] 7.2 Add the stand-in car (primitives, team colour, driver and lap label) driven by the helpers. Hide it with "no data" in long gaps and "in pit lane" on pit-lane samples, and draw cars within 6 m of each other semi-transparent.
 - [ ] 7.3 Add wheel spin from speed and front-wheel steering from curvature, clamped to ±20 ° and labelled as decoration. Vitest for the angle helpers.
 - [ ] 7.4 Choose the free car model. Check that its licence allows a public, non-commercial website with credit, that it has no branding, and that it has a separate body-paint material and separate wheels. Record the model, author and licence in design.md. If none qualifies, stop and ask before using the paid model.
 - [ ] 7.5 Prepare the model with `gltf-transform` (at most 100k triangles, 2K WebP textures, meshopt, 5 MB or less) under `frontend/public/models/`. Load it in the section and paint each car's body. Keep the stand-in while loading, if loading fails, and on phones.
@@ -81,14 +95,14 @@
 
 - [ ] 9.1 Add the live panel for each car: speed, gear, RPM, throttle, brake, DRS (or "not published by the source"), lap time so far and the gap at the same distance. Refresh it at 10 Hz and show it as text. Vitest for formatting and the gap.
 - [ ] 9.2 Add driving-event markers in the car's colour with a shape per type, a show/hide toggle, hover and focus details with ± metres, and the precision note.
-- [ ] 9.3 Add the optional speed-coloured racing line for a chosen car, reusing `speedColor`.
+- [ ] 9.3 Add the optional speed-coloured line along the track for a chosen car, reusing `speedColor`. It follows the centreline and is not called a racing line.
 
 ## 10. Handoff, quality and docs
 
 - [ ] 10.1 Add "View in 3D" to Telemetry Lab. It opens 3D Track with the same lap or laps, and is disabled with a reason before 2023 or for practice sessions. Vitest.
 - [ ] 10.2 Add an adaptive pixel ratio, shadows that turn off when the frame rate drops, pausing on a hidden tab or a closed section, and the phone view (no shadows, stand-in cars). Measure the frame rate with 4 cars on a reference laptop and record it.
 - [ ] 10.3 Give every control a keyboard path and an accessible name, and show live values as text. Component tests find controls by role and name.
-- [ ] 10.4 Show `data_source`, the reconstruction notice, the precision note and the list of decorative elements in the section, all from shared constants. Add credits to About / Methodology for OpenF1, MultiViewer, the car model's author and licence, and the textures.
+- [ ] 10.4 Show `data_source`, the reconstruction notice, the precision note (single reference line, no racing lines or side-by-side positions, about ±0.1 s along the track) and the list of decorative elements in the section, all from shared constants. Add credits to About / Methodology for OpenF1, MultiViewer, the car model's author and licence, and the textures.
 - [ ] 10.5 Update the README: the feature, OpenF1 2023 onwards, and the new caches. Add named volumes for `backend/.cache/openf1` and `backend/.cache/track` to `compose.yaml`.
 - [ ] 10.6 Run an end-to-end check without an F1 account on Las Vegas 2026 qualifying and race, a 2023 sprint shootout, Monaco 2024 qualifying and Suzuka 2025 qualifying. Record the results in design.md.
 - [ ] 10.7 Run backend ruff and pytest, and frontend test, lint, typecheck and build, matching CI.
