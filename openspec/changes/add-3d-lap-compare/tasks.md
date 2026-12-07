@@ -17,7 +17,7 @@
 
 ## 3. Track geometry
 
-- [ ] 3.1 Build the centreline from the session's laps:
+- [x] 3.1 Build the centreline from the session's laps:
   - pick the three fastest clean laps (a lap time, not pit-in or pit-out), from different drivers where possible, and fetch their `/location`;
   - decimetres to metres, a provisional line from the fastest lap, windowed projection of all three laps onto it, and the median lateral offset per metre;
   - close the merged points, fit a closed centripetal Catmull-Rom spline and resample every 1 m;
