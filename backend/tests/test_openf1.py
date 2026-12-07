@@ -8,8 +8,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from fastapi.testclient import TestClient
 
-from app import openf1
+from app import f1_account, openf1
 
 
 class FakeClock:
@@ -353,15 +354,15 @@ def test_failed_disk_write_leaves_no_partial_file_and_still_returns_data(tmp_pat
 FIXTURES = Path(__file__).parent / "fixtures" / "openf1"
 
 
+def fixture_response(url):
+    """Answers /meetings and /sessions year lists from the recorded fixtures (trimmed to a few meetings)."""
+    endpoint, query = url.removeprefix(openf1.BASE_URL + "/").split("?")
+    path = FIXTURES / f"{endpoint}_{dict(part.split('=') for part in query.split('&'))['year']}.json"
+    return ok(json.loads(path.read_text())) if path.exists() else status(404, {"detail": "No results found."})
+
+
 def fixture_transport():
-    """Serves the recorded /meetings and /sessions year lists (trimmed to a few meetings)."""
-
-    def respond(url):
-        endpoint, query = url.removeprefix(openf1.BASE_URL + "/").split("?")
-        path = FIXTURES / f"{endpoint}_{dict(part.split('=') for part in query.split('&'))['year']}.json"
-        return ok(json.loads(path.read_text())) if path.exists() else status(404, {"detail": "No results found."})
-
-    return FakeTransport(respond)
+    return FakeTransport(fixture_response)
 
 
 def resolver(tmp_path, schedule=None, transport=None):
@@ -511,3 +512,114 @@ def test_resolution_reports_openf1_failure_as_openf1_error(tmp_path):
     client, _ = resolver(tmp_path, transport=FakeTransport(status(503)))
     with pytest.raises(openf1.OpenF1Error, match="OpenF1"):
         client.resolve(2026, "Las Vegas Grand Prix", "R")
+
+
+# 2.4 Route helper (through a test-only route; the public app gets no new route here) --------------------
+
+
+def probe_app():
+    from fastapi import FastAPI
+
+    from app.main import openf1_response
+
+    test_app = FastAPI()
+
+    @test_app.get("/api/sessions/{year}/{event}/openf1-probe")
+    def probe(year: int, event: str, session: str = "R", driver: str | None = None):
+        def build(resolved):
+            if driver == "99":
+                raise openf1.NotFoundError("No driver 99 in this session")
+            return {"session_key": resolved.session_key, "session_name": resolved.session_name}
+
+        return openf1_response(year, event, session, build)
+
+    return TestClient(test_app)
+
+
+@pytest.fixture
+def shared_client(monkeypatch, tmp_path):
+    """Installs a fixture-backed client as the app's shared OpenF1 client."""
+
+    def install(transport=None):
+        client, transport = resolver(tmp_path, transport=transport)
+        monkeypatch.setattr(openf1, "_default", client)
+        return transport
+
+    return install
+
+
+def test_route_success_names_openf1_as_provider(shared_client):
+    shared_client()
+    response = probe_app().get("/api/sessions/2026/Las Vegas Grand Prix/openf1-probe", params={"session": "Race"})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["session_key"] == 11420
+    assert body["provider"] == "OpenF1"
+    assert "OpenF1" in body["data_source"] and "unofficial public" in body["data_source"] and "timing data" in body["data_source"]
+
+
+def test_route_default_session_is_the_race(shared_client):
+    shared_client()
+    assert probe_app().get("/api/sessions/2023/Monaco Grand Prix/openf1-probe").json()["session_key"] == 9094
+
+
+def test_route_answers_2023_sprint_shootout(shared_client):
+    shared_client()
+    body = probe_app().get("/api/sessions/2023/Austrian Grand Prix/openf1-probe", params={"session": "Sprint Qualifying"}).json()
+    assert body["session_key"] == 9282
+
+
+@pytest.mark.parametrize("path, session, code, text", [
+    ("/api/sessions/2022/Monaco Grand Prix/openf1-probe", "R", 422, "2023 onwards"),
+    ("/api/sessions/2026/Las Vegas Grand Prix/openf1-probe", "Practice 1", 422, "Practice sessions are not supported yet"),
+    ("/api/sessions/2026/Las Vegas Grand Prix/openf1-probe", "Warm up", 422, "Unknown session"),
+    ("/api/sessions/2026/Atlantis Grand Prix/openf1-probe", "R", 404, "No OpenF1 meeting"),
+    ("/api/sessions/2023/Monaco Grand Prix/openf1-probe", "Sprint", 404, "did not hold"),
+])
+def test_route_maps_selection_errors_to_string_details(shared_client, path, session, code, text):
+    shared_client()
+    response = probe_app().get(path, params={"session": session})
+
+    assert response.status_code == code
+    assert isinstance(response.json()["detail"], str) and text in response.json()["detail"]
+    assert "provider" not in response.json()
+
+
+def test_route_maps_not_found_raised_while_building_to_404(shared_client):
+    shared_client()
+    response = probe_app().get("/api/sessions/2026/Las Vegas Grand Prix/openf1-probe", params={"driver": "99"})
+    assert response.status_code == 404 and response.json()["detail"] == "No driver 99 in this session"
+
+
+def test_route_responds_503_naming_openf1_when_it_keeps_failing(shared_client):
+    transport = shared_client(FakeTransport(status(502, {"detail": "Bad Gateway"})))
+
+    response = probe_app().get("/api/sessions/2026/Las Vegas Grand Prix/openf1-probe")
+
+    assert response.status_code == 503
+    assert isinstance(response.json()["detail"], str)
+    assert "OpenF1" in response.json()["detail"] and "502" in response.json()["detail"]
+    assert len(transport.calls) == 4
+
+
+def test_route_succeeds_after_temporary_rate_limiting(shared_client):
+    transport = shared_client(FakeTransport(status(429, {"detail": "Max 3 requests/second"}), fixture_response))
+
+    response = probe_app().get("/api/sessions/2026/Las Vegas Grand Prix/openf1-probe")
+
+    assert response.status_code == 200 and response.json()["session_key"] == 11420
+    assert len(transport.calls) == 3  # meetings (429, then 200) and sessions
+
+
+def test_route_needs_no_f1_account(shared_client, monkeypatch):
+    monkeypatch.delenv("F1_USERNAME", raising=False)
+    monkeypatch.delenv("F1_PASSWORD", raising=False)
+    transport = shared_client()
+
+    monkeypatch.setattr(f1_account.f1account, "token_manager", None)  # nobody has signed in
+
+    response = probe_app().get("/api/sessions/2025/Japanese Grand Prix/openf1-probe", params={"session": "Q"})
+
+    assert response.status_code == 200 and response.json()["session_key"] == 10002
+    assert all(set(call["headers"]) == {"User-Agent", "Accept"} for call in transport.calls)

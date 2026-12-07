@@ -13,7 +13,7 @@
   - practice → 422;
   - unknown event → 404;
   - session the weekend didn't hold → 404.
-- [ ] 2.4 Add a shared helper that turns resolution and OpenF1 errors into 422/404/503 responses with a string `detail` and adds `provider` and `data_source` to successful ones. Add `numpy` to `backend/requirements.txt`. Pytest the helper through a test-only route.
+- [x] 2.4 Add a shared helper that turns resolution and OpenF1 errors into 422/404/503 responses with a string `detail` and adds `provider` and `data_source` to successful ones. Add `numpy` to `backend/requirements.txt`. Pytest the helper through a test-only route.
 
 ## 3. Track geometry
 
