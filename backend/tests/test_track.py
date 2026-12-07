@@ -302,14 +302,19 @@ def _when(value):
 
 
 class SyntheticOpenF1:
-    """Fake transport serving synthetic ``/laps``, ``/pit`` and ``/location`` like OpenF1 (404 for no rows)."""
+    """Fake transport serving synthetic ``/laps``, ``/pit`` and ``/location`` like OpenF1 (404 for no rows), and
+    MultiViewer's circuit: ``circuit`` is its payload, an HTTP status to answer with, or ``None`` for 404."""
 
-    def __init__(self, laps, location, pits=()):
-        self.laps, self.location, self.pits = laps, location, list(pits)
+    def __init__(self, laps, location, pits=(), circuit=None):
+        self.laps, self.location, self.pits, self.circuit = laps, location, list(pits), circuit
         self.calls = []
 
     def __call__(self, url, headers, timeout):
         self.calls.append(url)
+        if url.startswith(track.MULTIVIEWER_URL):
+            if self.circuit is None or isinstance(self.circuit, int):
+                return openf1.Response(self.circuit or 404, {}, b'{"error": "unavailable"}')
+            return openf1.Response(200, {}, json.dumps(self.circuit).encode())
         parts = urlsplit(url)
         endpoint = parts.path.rsplit("/", 1)[-1]
         filters = [_QUERY_ITEM.match(unquote(item)).groups() for item in parts.query.split("&") if item]
@@ -339,7 +344,7 @@ def synthetic_session(shape, drivers=((1, 1.02, 1, 0.0), (4, 1.01, 2, 7.0), (81,
     return laps, location
 
 
-def offline_client(transport, tmp_path):
+def offline_client(transport, tmp_path, **kwargs):
     clock = {"now": 0.0}
 
     def sleep(seconds):
@@ -347,7 +352,25 @@ def offline_client(transport, tmp_path):
 
     return openf1.OpenF1Client(transport=transport, clock=lambda: clock["now"], sleep=sleep, jitter=lambda: 0.0,
                                cache_dir=tmp_path / "openf1",
-                               now=lambda: datetime(2026, 12, 7, tzinfo=timezone.utc))
+                               now=lambda: datetime(2026, 12, 7, tzinfo=timezone.utc), **kwargs)
+
+
+def offline_multiviewer(transport, tmp_path):
+    return offline_client(transport, tmp_path, base_url=track.MULTIVIEWER_URL, max_retries=track.MULTIVIEWER_RETRIES)
+
+
+def build(transport, tmp_path, session=SESSION):
+    return track.build_geometry(session, offline_client(transport, tmp_path), offline_multiviewer(transport, tmp_path))
+
+
+@pytest.fixture(autouse=True)
+def no_real_multiviewer(monkeypatch):
+    """Any use of the app's own MultiViewer client in these tests is a test bug: it would reach the network."""
+
+    def refuse(url, headers, timeout):
+        raise AssertionError(f"test tried to reach the network: {url}")
+
+    monkeypatch.setattr(track, "_multiviewer", openf1.OpenF1Client(base_url=track.MULTIVIEWER_URL, transport=refuse))
 
 
 def test_geometry_is_built_from_the_three_fastest_clean_laps_fetched_through_the_client(tmp_path):
@@ -356,7 +379,7 @@ def test_geometry_is_built_from_the_three_fastest_clean_laps_fetched_through_the
     pits = [{"driver_number": 1, "lap_number": 2}]  # 1's lap 2 would be the fastest, but it is an in-lap
     transport = SyntheticOpenF1(laps, location, pits)
 
-    geometry = track.build_geometry(SESSION, offline_client(transport, tmp_path))
+    geometry = build(transport, tmp_path)
 
     # Laps 2-4 of each run are equally fast, so the earlier lap wins the tie; lap 1 is a pit-out lap.
     assert [(lap.driver_number, lap.lap_number) for lap in geometry.laps] == [(1, 3), (4, 2), (81, 2)]
@@ -383,7 +406,7 @@ def test_a_lap_without_position_samples_is_skipped_and_the_track_built_from_the_
     location = [row for row in location if row["driver_number"] != 4]  # OpenF1 has no positions for car 4
     transport = SyntheticOpenF1(laps, location)
 
-    geometry = track.build_geometry(SESSION, offline_client(transport, tmp_path))
+    geometry = build(transport, tmp_path)
 
     assert [(lap.driver_number, lap.lap_number) for lap in geometry.laps] == [(1, 2), (81, 2)]
     assert sum("/location?" in call for call in transport.calls) == 3  # all three were tried, none replaced
@@ -395,7 +418,7 @@ def test_a_single_driver_builds_the_track_from_three_of_their_own_laps(tmp_path)
     laps, location = synthetic_session(shape, drivers=((44, 1.0, 5, 0.0),))
     transport = SyntheticOpenF1(laps, location)
 
-    geometry = track.build_geometry(SESSION, offline_client(transport, tmp_path))
+    geometry = build(transport, tmp_path)
 
     assert [(lap.driver_number, lap.lap_number) for lap in geometry.laps] == [(44, 2), (44, 3), (44, 4)]
     assert len(geometry.centreline.lap_s) == 3
@@ -410,7 +433,7 @@ def test_a_lap_with_only_a_few_samples_counts_as_having_none(tmp_path):
     location = [row for row in location if row not in inside[10:]]  # a dropout leaves ten samples
     transport = SyntheticOpenF1(laps, location)
 
-    geometry = track.build_geometry(SESSION, offline_client(transport, tmp_path))
+    geometry = build(transport, tmp_path)
 
     assert [lap.driver_number for lap in geometry.laps] == [1, 4]
 
@@ -421,7 +444,7 @@ def test_no_position_samples_at_all_is_not_found_with_a_plain_detail(tmp_path):
     transport = SyntheticOpenF1(laps, [])
 
     with pytest.raises(openf1.NotFoundError) as error:
-        track.build_geometry(SESSION, offline_client(transport, tmp_path))
+        build(transport, tmp_path)
 
     assert error.value.status_code == 404
     assert "has no position data to build the track from" in str(error.value)
@@ -435,7 +458,7 @@ def test_a_session_without_clean_laps_is_not_found(tmp_path):
     transport = SyntheticOpenF1(laps, location)
 
     with pytest.raises(openf1.NotFoundError, match="has no position data to build the track from"):
-        track.build_geometry(SESSION, offline_client(transport, tmp_path))
+        build(transport, tmp_path)
     assert not any("/location?" in call for call in transport.calls)
 
 
@@ -548,3 +571,141 @@ def test_running_mean_never_steepens_a_clamped_profile():
     smoothed = tg.running_mean(clamped, 10)
 
     assert gradients(smoothed, 1.0).max() <= gradients(clamped, 1.0).max() + 1e-9
+
+
+# 3.4 Curvature, start/finish heading, corners and rotation ------------------------------------------------------
+
+
+def kidney(u):
+    """A limaçon run anticlockwise: left-hand bends all round except one right-hand bend in its dimple."""
+    angle = 2 * np.pi * u
+    radius = 600 * (1 + 0.75 * np.cos(angle))
+    return np.column_stack([radius * np.cos(angle), radius * np.sin(angle), np.zeros_like(u)])
+
+
+def circle(radius, clockwise=False, spacing=1.0):
+    count = int(round(2 * np.pi * radius / spacing))
+    angle = 2 * np.pi * np.arange(count) / count * (-1 if clockwise else 1)
+    return np.column_stack([radius * np.cos(angle), radius * np.sin(angle)]), 2 * np.pi * radius / count
+
+
+def multiviewer_payload(corners, rotation=49.0, year=2025):
+    """MultiViewer's circuit answer: decimetres, with the fields the track does not use."""
+    return {"circuitKey": 46, "circuitName": "Synthetic", "year": year, "rotation": rotation,
+            "x": [0, 10, 20], "y": [0, 0, 10], "marshalSectors": [],
+            "corners": [{"number": number, "angle": angle, "length": 12345.6,
+                         "trackPosition": {"x": x * 10, "y": y * 10}, **extra}
+                        for number, (x, y), angle, extra in corners]}
+
+
+def bends(shape):
+    """Where the kidney turns hardest left and hardest right, as true arc positions."""
+    s = np.arange(0, shape.length, 1.0)
+    turning = tg.curvature(shape.at(s)[:, :2], 1.0)
+    return float(s[int(turning.argmax())]), float(s[int(turning.argmin())])
+
+
+def test_curvature_is_positive_in_left_hand_bends_and_negative_in_right_hand_ones():
+    anticlockwise, spacing = circle(100.0)
+    clockwise, _ = circle(250.0, clockwise=True)
+
+    assert tg.curvature(anticlockwise, spacing) == pytest.approx(1 / 100.0, rel=0.01)
+    assert tg.curvature(clockwise, spacing) == pytest.approx(-1 / 250.0, rel=0.01)
+
+
+def test_start_finish_heading_follows_the_direction_of_travel(tmp_path):
+    shape = Shape(oval)  # anticlockwise from (800, 0): heading north at the line
+    transport = SyntheticOpenF1(*synthetic_session(shape))
+
+    geometry = build(transport, tmp_path)
+
+    assert geometry.heading_deg == pytest.approx(90.0, abs=1.0)
+    assert len(geometry.curvature) == len(geometry.centreline.xy)
+    assert geometry.curvature.mean() == pytest.approx(2 * np.pi / geometry.centreline.length, rel=0.01)
+
+
+def test_corners_are_projected_onto_the_centreline_with_their_side_and_ordered_by_distance(tmp_path):
+    shape = Shape(kidney)
+    left, right = bends(shape)
+    lateral = 3.0  # the outline service's own line is a few metres off the session's
+    left_xy = shape.at(left)[0, :2] + lateral * shape.normal(left)[0]
+    right_xy = shape.at(right)[0, :2] - lateral * shape.normal(right)[0]
+    first, second = sorted([(left, left_xy, 135.0, "left"), (right, right_xy, -40.0, "right")], key=lambda c: c[0])
+    payload = multiviewer_payload([(2, tuple(second[1]), second[2], {"letter": "a"}),  # listed out of order
+                                   (1, tuple(first[1]), first[2], {})])
+    transport = SyntheticOpenF1(*synthetic_session(shape), circuit=payload)
+
+    geometry = build(transport, tmp_path)
+
+    assert geometry.corners_source == "multiviewer" and geometry.rotation_deg == 49.0 and geometry.outline_year == 2025
+    corners = geometry.corners
+    assert [(corner.number, corner.letter) for corner in corners] == [(1, ""), (2, "a")]
+    assert corners[0].distance_m < corners[1].distance_m
+    assert [corner.side for corner in corners] == [first[3], second[3]]
+    assert [corner.angle_deg for corner in corners] == [first[2], second[2]]
+    line = geometry.centreline.line
+    for corner, expected in zip(corners, (first, second)):
+        assert line.nearest(np.array([[corner.x, corner.y]])).distance[0] < 0.01  # on the centreline
+        index = int(round(corner.distance_m / geometry.centreline.spacing))
+        assert np.hypot(*(geometry.centreline.xy[index] - [corner.x, corner.y])) < 1.0
+        assert abs((corner.distance_m - expected[0]) % shape.length) < 10.0 or \
+            abs((expected[0] - corner.distance_m) % shape.length) < 10.0
+        assert corner.z == 0.0  # the kidney is flat
+
+
+def test_a_multiviewer_outage_leaves_the_rest_of_the_track_intact(tmp_path):
+    shape = Shape(hilly_oval)
+    transport = SyntheticOpenF1(*synthetic_session(shape), circuit=503)
+
+    geometry = build(transport, tmp_path)
+
+    assert geometry.corners == () and geometry.rotation_deg == 0.0 and geometry.corners_source == "none"
+    assert geometry.outline_year is None
+    assert geometry.centreline.length == pytest.approx(shape.length, rel=0.002)
+    assert geometry.elevation_source == "position_data" and geometry.heading_deg == pytest.approx(90.0, abs=1.0)
+    assert sum(call.startswith(track.MULTIVIEWER_URL) for call in transport.calls) == 1 + track.MULTIVIEWER_RETRIES
+
+
+@pytest.mark.parametrize("payload", [
+    {"corners": []},
+    {"corners": [{"number": 1, "angle": 10.0}]},  # no position
+    ["not", "a", "circuit"],
+    {"rotation": 90.0},
+])
+def test_a_multiviewer_answer_without_usable_corners_counts_as_none(tmp_path, payload):
+    shape = Shape(oval)
+    transport = SyntheticOpenF1(*synthetic_session(shape), circuit=payload)
+
+    geometry = build(transport, tmp_path)
+
+    assert geometry.corners == () and geometry.rotation_deg == 0.0 and geometry.corners_source == "none"
+
+
+def test_corners_far_from_the_centreline_belong_to_another_layout_and_are_dropped(tmp_path):
+    shape = Shape(oval)
+    on_track = shape.at(1000.0)[0, :2]
+    payload = multiviewer_payload([(1, tuple(on_track), 0.0, {}), (2, (0.0, 0.0), 0.0, {})])  # the infield
+    transport = SyntheticOpenF1(*synthetic_session(shape), circuit=payload)
+
+    geometry = build(transport, tmp_path)
+
+    assert [corner.number for corner in geometry.corners] == [1]
+    assert geometry.corners_source == "multiviewer"
+
+
+def test_multiviewer_is_asked_for_the_session_year_with_the_generic_user_agent(tmp_path):
+    corner = (1, (5.0, 6.0), 12.5, {})  # metres here; the payload carries decimetres
+    transport = SyntheticOpenF1([], [], circuit=multiviewer_payload([corner], year=2023))
+    headers = []
+
+    def recording(url, sent, timeout):
+        headers.append(dict(sent))
+        return transport(url, sent, timeout)
+
+    circuit = track.fetch_circuit(46, 2025, offline_client(recording, tmp_path, base_url=track.MULTIVIEWER_URL))
+
+    assert transport.calls == ["https://api.multiviewer.app/api/v1/circuits/46/2025"]
+    assert headers[0]["User-Agent"] == openf1.USER_AGENT and set(headers[0]) == {"User-Agent", "Accept"}
+    assert circuit.year == 2023  # MultiViewer may answer with an older outline; its corners are still used
+    assert circuit.corners == ({"number": 1, "letter": "", "x": 5.0, "y": 6.0, "angle_deg": 12.5},)
+    assert circuit.rotation_deg == 49.0

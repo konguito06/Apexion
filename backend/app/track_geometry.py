@@ -15,7 +15,8 @@ session is that line, recovered from the session's own laps (design D4):
    lap reports the lower road's height; with only three laps that drop fills about 30 m of per-metre medians,
    more than the running median alone removes, so the spike filter drops it first. Medians keep the steps of
    the source's 0.1 m heights, which the clamp would turn into short 20 % ramps; the mean smooths them, and an
-   average of neighbouring points can never be steeper than the steepest of them, so the clamp still holds.
+   average of neighbouring points can never be steeper than the steepest of them, so the clamp still holds;
+5. curvature from the tangent angle, and corners (from the circuit outline service) projected onto the line.
 
 Units are metres and seconds in the timing feed's frame (right-handed, ``z`` up). Callers convert from the
 source's decimetres before calling. Lateral offsets are positive to the left of the direction of travel.
@@ -45,6 +46,10 @@ ELEVATION_SMOOTHING_M = 50.0  # running median length
 ELEVATION_MEAN_M = 20.0  # running mean length, after the clamp
 MAX_GRADIENT = 0.20
 MIN_ELEVATION_RANGE_M = 0.05  # less than half the source's 0.1 m step: no usable variation
+CURVATURE_TANGENT_M = 5.0  # the tangent angle's change is measured over ±5 m
+CURVATURE_MEAN_M = 15.0  # then averaged over 15 m
+CORNER_SIDE_M = 20.0  # a corner's side is the sign of the mean curvature within ±20 m
+MAX_CORNER_OFFSET_M = 50.0  # a corner farther from the centreline belongs to another layout
 MIN_SPIKE_M = 1.0  # a height spike is off its neighbours by more than this (and than 20 % of the spacing)
 
 
@@ -500,6 +505,72 @@ def clamp_gradient(values: np.ndarray, spacing: float, max_gradient: float, roun
         if np.abs(np.diff(np.append(result, result[0]))).max() <= step + 1e-9:
             return result
     return np.array(heights)
+
+
+def curvature(xy: np.ndarray, spacing: float) -> np.ndarray:
+    """Curvature of a closed line in 1/m, positive in left-hand bends.
+
+    The rate of change of the tangent angle over ±5 m, averaged over 15 m.
+    """
+    xy = np.asarray(xy, dtype=float)
+    tangent = np.roll(xy, -1, axis=0) - np.roll(xy, 1, axis=0)
+    angle = np.arctan2(tangent[:, 1], tangent[:, 0])
+    reach = max(1, int(round(CURVATURE_TANGENT_M / spacing)))
+    turned = np.mod(np.roll(angle, -reach) - np.roll(angle, reach) + np.pi, 2 * np.pi) - np.pi
+    return running_mean(turned / (2 * reach * spacing), max(0, int(round((CURVATURE_MEAN_M / spacing - 1) / 2))))
+
+
+def heading_deg(xy: np.ndarray, index: int = 0) -> float:
+    """Direction of travel at a point of a closed line, in degrees anticlockwise from the +x axis (0-360)."""
+    xy = np.asarray(xy, dtype=float)
+    tangent = xy[(index + 1) % len(xy)] - xy[index - 1]
+    return float(np.degrees(np.arctan2(tangent[1], tangent[0])) % 360.0)
+
+
+@dataclass(frozen=True)
+class Corner:
+    number: int
+    letter: str
+    distance_m: float
+    x: float
+    y: float
+    z: float
+    angle_deg: float
+    side: str  # "left" or "right": the inside of the bend
+
+
+def place_corners(xy: np.ndarray, z: np.ndarray, curvatures: np.ndarray, spacing: float,
+                  corners: Sequence[dict]) -> list[Corner]:
+    """Project corners (``number``, ``letter``, ``x``/``y`` in metres, ``angle_deg``) onto a centreline.
+
+    ``distance_m`` is the projection's distance from the line's first point, ``x``/``y``/``z`` the centreline
+    point there, and ``side`` the sign of the mean curvature within ±20 m. Corners more than
+    ``MAX_CORNER_OFFSET_M`` from the centreline are dropped: they come from a layout this session did not use.
+    Ordered by distance.
+    """
+    if not corners:
+        return []
+    xy = np.asarray(xy, dtype=float)
+    count = len(xy)
+    line = ClosedLine(xy)
+    projection = line.nearest(np.array([[corner["x"], corner["y"]] for corner in corners], dtype=float))
+    # Arc positions on the polyline as fractional point indices, so distances match index * spacing exactly.
+    index_position = np.interp(projection.s, np.append(line.starts, line.length), np.arange(count + 1))
+    reach = max(1, int(round(CORNER_SIDE_M / spacing)))
+    placed = []
+    for corner, position, offset in zip(corners, index_position, projection.distance):
+        if offset > MAX_CORNER_OFFSET_M:
+            continue
+        point = line.point_at(np.interp(position, np.arange(count + 1), np.append(line.starts, line.length)))
+        nearest = int(round(position)) % count
+        around = np.arange(nearest - reach, nearest + reach + 1) % count
+        height = float(np.interp(position, np.arange(count + 1), np.append(z, z[0])))
+        placed.append(Corner(
+            number=int(corner["number"]), letter=str(corner.get("letter") or ""),
+            distance_m=float(position * spacing) % (count * spacing),
+            x=float(point[0]), y=float(point[1]), z=height, angle_deg=float(corner.get("angle_deg") or 0.0),
+            side="left" if float(curvatures[around].mean()) > 0 else "right"))
+    return sorted(placed, key=lambda item: (item.distance_m, item.number, item.letter))
 
 
 def share_within(line: ClosedLine, points: np.ndarray, tolerance: float) -> float:

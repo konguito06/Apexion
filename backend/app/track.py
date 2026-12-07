@@ -8,9 +8,15 @@ so those responses are rate-limited and cached like every other OpenF1 request.
 Laps without position samples are skipped and the track is built from the others; one is enough. When none of
 them has samples the session has no position data to build a track from, and cars could not be placed in it
 either, so there is no outline-only fallback: the route answers 404.
+
+Corner numbers and the usual map rotation come from MultiViewer's circuit API (unofficial and undocumented). It
+may answer with an older layout's outline; only its corners are used, projected onto the session's own
+centreline. MultiViewer failing never fails the track: it is then built without corners or rotation.
 """
 from __future__ import annotations
 
+import logging
+import threading
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -18,10 +24,25 @@ from typing import Any
 import numpy as np
 
 from . import openf1
-from .track_geometry import MIN_LAP_SAMPLES, Centreline, LapSamples, build_centreline, elevation_profile
+from .track_geometry import (
+    MIN_LAP_SAMPLES,
+    Centreline,
+    Corner,
+    LapSamples,
+    build_centreline,
+    curvature,
+    elevation_profile,
+    heading_deg,
+    place_corners,
+)
 
 LAPS_FOR_TRACK = 3
 LAP_PADDING = timedelta(seconds=2)  # the same window the lap traces use, so the responses are shared
+MULTIVIEWER_URL = "https://api.multiviewer.app/api/v1"
+MULTIVIEWER_RETRIES = 2  # decoration only: give up sooner than for OpenF1
+MULTIVIEWER_TIMEOUT_SECONDS = 10.0
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -39,11 +60,26 @@ class SourceLap:
 
 
 @dataclass(frozen=True)
+class Circuit:
+    """What MultiViewer gives the track: corners (positions in metres) and the usual map rotation."""
+
+    corners: tuple[dict, ...]
+    rotation_deg: float
+    year: int | None  # the outline's own year, which can be older than the session's
+
+
+@dataclass(frozen=True)
 class TrackGeometry:
     centreline: Centreline
     laps: tuple[SourceLap, ...]  # the laps the centreline was built from, fastest first
     z: np.ndarray  # metres above the lowest centreline point
     elevation_source: str  # "position_data" or "none"
+    curvature: np.ndarray  # 1/m, positive in left-hand bends
+    heading_deg: float  # direction of travel at the start/finish line, anticlockwise from +x
+    corners: tuple[Corner, ...]
+    rotation_deg: float
+    corners_source: str  # "multiviewer" or "none"
+    outline_year: int | None  # MultiViewer's outline year when its corners are used
 
 
 def clean_laps(laps: list[dict], pits: list[dict]) -> list[SourceLap]:
@@ -118,8 +154,57 @@ def parse_location(rows: list[dict], lap: SourceLap) -> LapSamples:
     return LapSamples(t=times, xyz=xyz, t_start=lap.date_start.timestamp(), t_end=lap.date_end.timestamp())
 
 
-def build_geometry(session: openf1.OpenF1Session, client: openf1.OpenF1Client | None = None) -> TrackGeometry:
-    """Fetch the session's laps and build its centreline.
+_multiviewer: openf1.OpenF1Client | None = None
+_multiviewer_guard = threading.Lock()
+
+
+def multiviewer_client() -> openf1.OpenF1Client:
+    """MultiViewer through the same client machinery as OpenF1 (generic User-Agent, retries, timeouts, single
+    flight), as its own instance: MultiViewer is not counted against OpenF1's rate limit. Nothing goes to disk."""
+    global _multiviewer
+    with _multiviewer_guard:
+        if _multiviewer is None:
+            _multiviewer = openf1.OpenF1Client(base_url=MULTIVIEWER_URL, max_retries=MULTIVIEWER_RETRIES,
+                                               timeout=MULTIVIEWER_TIMEOUT_SECONDS)
+        return _multiviewer
+
+
+def fetch_circuit(circuit_key: int | None, year: int, client: openf1.OpenF1Client | None = None) -> Circuit | None:
+    """MultiViewer's corners and rotation for a circuit, or ``None`` when it is unavailable or unusable."""
+    if circuit_key is None:
+        return None
+    try:
+        payload = (client or multiviewer_client()).get(f"circuits/{int(circuit_key)}/{int(year)}")
+    except openf1.OpenF1Error as exc:  # the client names OpenF1 in its messages; this was MultiViewer
+        log.warning("MultiViewer circuit %s/%s unavailable, building the track without corners: %s",
+                    circuit_key, year, exc)
+        return None
+    return parse_circuit(payload)
+
+
+def parse_circuit(payload: Any) -> Circuit | None:
+    """Corners with a number and a position (decimetres to metres); ``None`` when there are none."""
+    if not isinstance(payload, dict) or not isinstance(payload.get("corners"), list):
+        return None
+    corners = []
+    for corner in payload["corners"]:
+        position = corner.get("trackPosition") if isinstance(corner, dict) else None
+        if not isinstance(position, dict):
+            continue
+        number, x, y = _int(corner.get("number")), _float(position.get("x")), _float(position.get("y"))
+        if number is None or x is None or y is None:
+            continue
+        corners.append({"number": number, "letter": str(corner.get("letter") or ""), "x": x / 10, "y": y / 10,
+                        "angle_deg": _float(corner.get("angle")) or 0.0})
+    if not corners:
+        return None
+    return Circuit(corners=tuple(corners), rotation_deg=_float(payload.get("rotation")) or 0.0,
+                   year=_int(payload.get("year")))
+
+
+def build_geometry(session: openf1.OpenF1Session, client: openf1.OpenF1Client | None = None,
+                   multiviewer: openf1.OpenF1Client | None = None) -> TrackGeometry:
+    """Fetch the session's laps and build its geometry, with corners and rotation from MultiViewer if it answers.
 
     Raises ``openf1.NotFoundError`` when no chosen lap has position samples and ``openf1.OpenF1Error`` when
     OpenF1 fails.
@@ -140,8 +225,16 @@ def build_geometry(session: openf1.OpenF1Session, client: openf1.OpenF1Client | 
             f"(at least {MIN_LAP_SAMPLES} per lap) for its fastest clean laps.")
     centreline = build_centreline([samples for _, samples in usable])
     z, elevation_source = elevation_profile(centreline)
-    return TrackGeometry(centreline=centreline, laps=tuple(lap for lap, _ in usable), z=z,
-                         elevation_source=elevation_source)
+    curvatures = curvature(centreline.xy, centreline.spacing)
+    circuit = fetch_circuit(session.circuit_key, session.year, multiviewer)
+    corners = place_corners(centreline.xy, z, curvatures, centreline.spacing, circuit.corners) if circuit else []
+    if not corners:  # none usable is the same as none at all: no labels, no rotation, nothing cached on disk
+        circuit = None
+    return TrackGeometry(
+        centreline=centreline, laps=tuple(lap for lap, _ in usable), z=z, elevation_source=elevation_source,
+        curvature=curvatures, heading_deg=heading_deg(centreline.xy), corners=tuple(corners),
+        rotation_deg=circuit.rotation_deg if circuit else 0.0, corners_source="multiviewer" if circuit else "none",
+        outline_year=circuit.year if circuit else None)
 
 
 def _label(session: openf1.OpenF1Session) -> str:
