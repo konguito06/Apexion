@@ -1,0 +1,47 @@
+schema: spec-driven
+
+# Project context shown to AI when creating artifacts.
+context: |
+  Apexion is an independent, educational Formula 1 race analysis and strategy simulation app
+  ("Find the optimal line"). It is not affiliated with Formula 1 and must not present itself as official.
+
+  Tech stack:
+    - Backend: Python 3.10+ (CI on 3.12), FastAPI, Pydantic v2, FastF1 (>=3.4,<4; 3.9+ adds F1 account login),
+      pandas/numpy via FastF1. Entry point backend/app/main.py; data adapters in backend/app/data.py and
+      backend/app/race_control.py; deterministic model in backend/app/simulation.py; offline evaluation in
+      backend/app/evaluation.py. FastF1 disk cache in backend/.cache/fastf1.
+    - Frontend: React 18, TypeScript, Vite, Recharts, Lucide. Single-page workspace with sections
+      (Overview, Race Explorer, Driver Analysis, Telemetry Lab, Strategy Simulator, Strategy Comparison,
+      Model Insights, About / Methodology). The dev server proxies /api to FastAPI on port 8000.
+    - Tests/quality: pytest + Ruff (backend), Vitest + Testing Library + ESLint + tsc (frontend),
+      GitHub Actions CI. Docker Compose for packaging.
+
+  Conventions:
+    - Every data response carries a human-readable `data_source` provenance string.
+    - Errors use FastAPI's `{"detail": "<message>"}` body; upstream/source failures map to HTTP 503,
+      validation failures to 422, missing data to 404.
+    - Never substitute or invent measurements: missing source data is reported as missing/partial,
+      illustrative values are explicitly labelled as such.
+    - Session routes are /api/sessions/{year}/{event}/... with a `session` query parameter (default "R").
+    - Unit tests use small synthetic fixtures; they must not need network access or F1 credentials.
+    - Git: every commit follows Conventional Commits 1.0.0. Work happens on `<type>/<topic>` branches, never
+      directly on main, and pull requests merge only after Kong (GitHub konguito06) has approved them.
+
+  Domain notes (as of November 2026):
+    - Since about 15 October 2026 F1's timing archive rejects anonymous requests; FastF1 needs
+      F1_USERNAME/F1_PASSWORD for an F1 TV Access (or higher) account. Previously cached sessions still load.
+    - Public car data is ~3.7 Hz (speed km/h, RPM, gear, throttle 0-100 %, brake on/off only, DRS).
+      Position data is ~4 Hz (X/Y/Z in 1/10 m in F1's timing frame). From 2026 the DRS channel is empty
+      and no active-aero, overtake-mode or ERS channels are published.
+    - 2026 grid: 11 teams, 22 cars.
+
+rules:
+  proposal:
+    - Include a Non-goals list when scope could reasonably be read more widely.
+  specs:
+    - State data-honesty behaviour (what is shown when a channel or session is unavailable).
+    - API requirements name the route, status codes and the fields clients rely on.
+  tasks:
+    - Every backend task that changes behaviour includes or updates a pytest test with synthetic fixtures.
+    - Keep tasks small enough for one focused session.
+    - Group tasks so that each numbered group can ship as one branch and pull request, in dependency order.
