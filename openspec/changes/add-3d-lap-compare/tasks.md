@@ -4,7 +4,7 @@
 
 ## 2. OpenF1 client
 
-- [ ] 2.1 Create `backend/app/openf1.py` with a GET helper that uses a generic User-Agent and sends no credentials. Add a shared limiter of 2.5 requests per second, retries with backoff on 429, 5xx and network errors, and single-flight per URL. Pytest with a fake transport: call spacing, retry then success, `Retry-After`, and an OpenF1 error after three failed retries.
+- [x] 2.1 Create `backend/app/openf1.py` with a GET helper that uses a generic User-Agent and sends no credentials. Add a shared limiter of 2.5 requests per second, retries with backoff on 429, 5xx and network errors, and single-flight per URL. Pytest with a fake transport: call spacing, retry then success, `Retry-After`, and an OpenF1 error after three failed retries.
 - [ ] 2.2 Add the disk cache under `backend/.cache/openf1/`: write to a temporary file and rename, only for sessions that ended more than 24 h ago, and keep everything else in memory for 60 s. Pytest: data served after a simulated restart with no transport calls, a recent session not written to disk, and a half-written file ignored.
 - [ ] 2.3 Add session resolution: year lists, event-name normalisation, the location/date fallback, and session aliases including Sprint Shootout. Pytest with recorded meeting and session fixtures:
   - 2026 race resolves;
