@@ -4,6 +4,10 @@ This module does the fetching; the geometry itself is in ``track_geometry`` (pur
 the session's three fastest clean laps (a lap time, neither a pit-out nor a pit-in lap), from different drivers
 where possible, and fetches each one's ``/location`` over its lap window ±2 s through the shared OpenF1 client,
 so those responses are rate-limited and cached like every other OpenF1 request.
+
+Laps without position samples are skipped and the track is built from the others; one is enough. When none of
+them has samples the session has no position data to build a track from, and cars could not be placed in it
+either, so there is no outline-only fallback: the route answers 404.
 """
 from __future__ import annotations
 
@@ -14,7 +18,7 @@ from typing import Any
 import numpy as np
 
 from . import openf1
-from .track_geometry import Centreline, LapSamples, build_centreline
+from .track_geometry import MIN_LAP_SAMPLES, Centreline, LapSamples, build_centreline
 
 LAPS_FOR_TRACK = 3
 LAP_PADDING = timedelta(seconds=2)  # the same window the lap traces use, so the responses are shared
@@ -61,7 +65,10 @@ def clean_laps(laps: list[dict], pits: list[dict]) -> list[SourceLap]:
 
 
 def pick_laps(clean: list[SourceLap], count: int = LAPS_FOR_TRACK) -> list[SourceLap]:
-    """The fastest lap of each of the ``count`` fastest drivers, fastest first."""
+    """The fastest lap of each of the ``count`` fastest drivers, fastest first.
+
+    When fewer drivers have clean laps, the remaining places go to those drivers' next fastest laps.
+    """
     chosen: list[SourceLap] = []
     drivers: set[int] = set()
     for lap in clean:
@@ -69,8 +76,13 @@ def pick_laps(clean: list[SourceLap], count: int = LAPS_FOR_TRACK) -> list[Sourc
             chosen.append(lap)
             drivers.add(lap.driver_number)
             if len(chosen) == count:
-                break
-    return chosen
+                return chosen
+    for lap in clean:
+        if len(chosen) == count:
+            break
+        if lap not in chosen:
+            chosen.append(lap)
+    return sorted(chosen, key=lambda item: (item.lap_duration, item.date_start))
 
 
 def location_params(driver_number: int, start: datetime, end: datetime) -> list[tuple[str, Any]]:
@@ -105,13 +117,31 @@ def parse_location(rows: list[dict], lap: SourceLap) -> LapSamples:
 
 
 def build_geometry(session: openf1.OpenF1Session, client: openf1.OpenF1Client | None = None) -> TrackGeometry:
-    """Fetch the session's laps and build its centreline. Raises ``openf1.OpenF1Error`` when OpenF1 fails."""
+    """Fetch the session's laps and build its centreline.
+
+    Raises ``openf1.NotFoundError`` when no chosen lap has position samples and ``openf1.OpenF1Error`` when
+    OpenF1 fails.
+    """
     client = client or openf1.default_client()
     laps = _rows(client.session_get(session, "laps"), "laps")
     pits = _rows(client.session_get(session, "pit"), "pit")
     chosen = pick_laps(clean_laps(laps, pits))
-    samples = [fetch_lap_samples(client, session, lap) for lap in chosen]
-    return TrackGeometry(centreline=build_centreline(samples), laps=tuple(chosen))
+    if not chosen:
+        raise openf1.NotFoundError(
+            f"The {_label(session)} has no position data to build the track from: OpenF1 lists no lap with a lap "
+            "time that is neither a pit-out nor a pit-in lap.")
+    fetched = [(lap, fetch_lap_samples(client, session, lap)) for lap in chosen]
+    usable = [(lap, samples) for lap, samples in fetched if samples.usable]
+    if not usable:
+        raise openf1.NotFoundError(
+            f"The {_label(session)} has no position data to build the track from: OpenF1 has no position samples "
+            f"(at least {MIN_LAP_SAMPLES} per lap) for its fastest clean laps.")
+    return TrackGeometry(centreline=build_centreline([samples for _, samples in usable]),
+                         laps=tuple(lap for lap, _ in usable))
+
+
+def _label(session: openf1.OpenF1Session) -> str:
+    return " ".join(str(part) for part in (session.meeting_name, session.year, session.session_name) if part)
 
 
 def _rows(data: Any, endpoint: str) -> list[dict]:

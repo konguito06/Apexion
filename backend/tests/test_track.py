@@ -108,8 +108,8 @@ def drive(shape, driver, laps=4, pace=1.0, seed=0, lateral_noise=0.05, offset_s=
     return location, lap_rows, car
 
 
-def lap_of(lap_rows, number):
-    row = next(row for row in lap_rows if row["lap_number"] == number)
+def lap_of(lap_rows, number, driver=None):
+    row = next(row for row in lap_rows if row["lap_number"] == number and driver in (None, row["driver_number"]))
     return track.SourceLap(row["driver_number"], number, row["lap_duration"], openf1.parse_time(row["date_start"]))
 
 
@@ -365,3 +365,75 @@ def test_geometry_is_built_from_the_three_fastest_clean_laps_fetched_through_the
     assert len(location_calls) == 3
     assert all("driver_number=" in call and "date>" in call and "date<" in call for call in location_calls)
     assert sum("/laps?" in call for call in transport.calls) == 1 and sum("/pit?" in call for call in transport.calls) == 1
+
+
+# 3.2 Thin position data -----------------------------------------------------------------------------------------
+
+
+def test_fewer_than_three_drivers_fill_up_with_their_own_next_fastest_laps():
+    clean = [track.SourceLap(driver, lap, duration, BASE_TIME) for driver, lap, duration in
+             ((1, 5, 86.9), (1, 6, 87.0), (4, 3, 87.1), (1, 7, 87.2), (4, 4, 87.3))]
+
+    assert [(lap.driver_number, lap.lap_number) for lap in track.pick_laps(clean)] == [(1, 5), (1, 6), (4, 3)]
+
+
+def test_a_lap_without_position_samples_is_skipped_and_the_track_built_from_the_other_two(tmp_path):
+    shape = Shape(oval)
+    laps, location = synthetic_session(shape)
+    location = [row for row in location if row["driver_number"] != 4]  # OpenF1 has no positions for car 4
+    transport = SyntheticOpenF1(laps, location)
+
+    geometry = track.build_geometry(SESSION, offline_client(transport, tmp_path))
+
+    assert [(lap.driver_number, lap.lap_number) for lap in geometry.laps] == [(1, 2), (81, 2)]
+    assert sum("/location?" in call for call in transport.calls) == 3  # all three were tried, none replaced
+    assert geometry.centreline.length == pytest.approx(shape.length, rel=0.002)
+
+
+def test_a_single_driver_builds_the_track_from_three_of_their_own_laps(tmp_path):
+    shape = Shape(oval)
+    laps, location = synthetic_session(shape, drivers=((44, 1.0, 5, 0.0),))
+    transport = SyntheticOpenF1(laps, location)
+
+    geometry = track.build_geometry(SESSION, offline_client(transport, tmp_path))
+
+    assert [(lap.driver_number, lap.lap_number) for lap in geometry.laps] == [(44, 2), (44, 3), (44, 4)]
+    assert len(geometry.centreline.lap_s) == 3
+    assert geometry.centreline.length == pytest.approx(shape.length, rel=0.002)
+
+
+def test_a_lap_with_only_a_few_samples_counts_as_having_none(tmp_path):
+    shape = Shape(oval)
+    laps, location = synthetic_session(shape)
+    start, end = track.lap_window(lap_of(laps, 2, driver=81))
+    inside = [row for row in location if row["driver_number"] == 81 and start < openf1.parse_time(row["date"]) < end]
+    location = [row for row in location if row not in inside[10:]]  # a dropout leaves ten samples
+    transport = SyntheticOpenF1(laps, location)
+
+    geometry = track.build_geometry(SESSION, offline_client(transport, tmp_path))
+
+    assert [lap.driver_number for lap in geometry.laps] == [1, 4]
+
+
+def test_no_position_samples_at_all_is_not_found_with_a_plain_detail(tmp_path):
+    shape = Shape(oval)
+    laps, _ = synthetic_session(shape)
+    transport = SyntheticOpenF1(laps, [])
+
+    with pytest.raises(openf1.NotFoundError) as error:
+        track.build_geometry(SESSION, offline_client(transport, tmp_path))
+
+    assert error.value.status_code == 404
+    assert "has no position data to build the track from" in str(error.value)
+    assert "Japanese Grand Prix 2025 Qualifying" in str(error.value)
+
+
+def test_a_session_without_clean_laps_is_not_found(tmp_path):
+    shape = Shape(oval)
+    laps, location = synthetic_session(shape)
+    laps = [{**row, "lap_duration": None} for row in laps]
+    transport = SyntheticOpenF1(laps, location)
+
+    with pytest.raises(openf1.NotFoundError, match="has no position data to build the track from"):
+        track.build_geometry(SESSION, offline_client(transport, tmp_path))
+    assert not any("/location?" in call for call in transport.calls)
