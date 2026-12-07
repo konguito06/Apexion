@@ -365,11 +365,7 @@ def _cache_path(key: tuple[int, str, str]) -> Path:
 
 def _read_disk(key: tuple[int, str, str]) -> dict | None:
     """A missing, partly written, corrupt, foreign or cornerless file is a miss and never served."""
-    try:
-        with _cache_path(key).open("r", encoding="utf-8") as handle:
-            entry = json.load(handle)
-    except (OSError, ValueError):
-        return None
+    entry = read_json(_cache_path(key))
     if not isinstance(entry, dict) or entry.get("schema") != SCHEMA_VERSION or entry.get("key") != list(key):
         return None
     payload = entry.get("track")
@@ -379,14 +375,29 @@ def _read_disk(key: tuple[int, str, str]) -> dict | None:
 
 
 def _write_disk(key: tuple[int, str, str], payload: dict) -> bool:
-    """Write to a temporary file in the same folder, then move it into place, so readers never see half."""
-    path = _cache_path(key)
+    return write_json(_cache_path(key), {"schema": SCHEMA_VERSION, "key": list(key), "track": payload})
+
+
+def read_json(path: Path) -> Any:
+    """A JSON cache file's content, or ``None`` when it is missing, partly written or corrupt."""
+    try:
+        with path.open("r", encoding="utf-8") as handle:
+            return json.load(handle)
+    except (OSError, ValueError):
+        return None
+
+
+def write_json(path: Path, entry: Any) -> bool:
+    """Write to a temporary file in the same folder, then move it into place, so readers never see half.
+
+    Returns ``False`` when it could not be written: caching is best effort, and callers keep the data in memory.
+    """
     temporary = None
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}.", suffix=".tmp")
         with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            json.dump({"schema": SCHEMA_VERSION, "key": list(key), "track": payload}, handle, separators=(",", ":"))
+            json.dump(entry, handle, separators=(",", ":"))
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temporary, path)
@@ -397,7 +408,7 @@ def _write_disk(key: tuple[int, str, str], payload: dict) -> bool:
                 os.unlink(temporary)
             except OSError:
                 pass
-        return False  # caching is best effort; the caller keeps the track in memory instead
+        return False
 
 
 def _label(session: openf1.OpenF1Session) -> str:
