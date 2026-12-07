@@ -1,7 +1,10 @@
 """OpenF1 client tests. A fake transport stands in for the network and a fake clock for real waiting."""
+import hashlib
 import json
 import threading
 import urllib.error
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 
@@ -255,3 +258,90 @@ def test_in_flight_failure_is_shared_instead_of_retried_by_every_waiter():
     assert results == [] and len(errors) == 3
     assert all(isinstance(error, openf1.OpenF1Error) for error in errors)
     assert len(transport.calls) == 1
+
+
+# 2.2 Caching ---------------------------------------------------------------------------------------------
+
+NOW = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
+
+
+def session_ref(session_key=9161, ended=timedelta(days=2)):
+    return SimpleNamespace(session_key=session_key, date_end=None if ended is None else NOW - ended)
+
+
+def caching_client(transport, tmp_path, clock=None):
+    return make_client(transport, clock, cache_dir=tmp_path, now=lambda: NOW)
+
+
+def refuse(url):
+    raise AssertionError(f"unexpected OpenF1 request: {url}")
+
+
+def test_finished_session_is_served_from_disk_after_a_restart(tmp_path):
+    laps = [{"driver_number": 1, "lap_number": 2, "lap_duration": 103.563}]
+    before = caching_client(FakeTransport(ok(laps)), tmp_path)
+    assert before.session_get(session_ref(), "laps", {"driver_number": 1}) == laps
+
+    files = list((tmp_path / "9161").glob("*.json"))
+    assert len(files) == 1 and not list((tmp_path / "9161").glob("*.tmp"))
+
+    offline = FakeTransport(refuse)
+    after_restart = caching_client(offline, tmp_path)
+    assert after_restart.session_get(session_ref(), "laps", {"driver_number": 1}) == laps
+    assert offline.calls == []
+
+
+def test_recent_session_is_kept_in_memory_for_sixty_seconds_and_not_written_to_disk(tmp_path):
+    clock = FakeClock()
+    transport = FakeTransport(ok([{"lap_number": 1}]), clock=clock)
+    client = caching_client(transport, tmp_path, clock)
+    recent = session_ref(ended=timedelta(hours=3))
+
+    client.session_get(recent, "laps")
+    client.session_get(recent, "laps")
+    assert len(transport.calls) == 1
+    assert not any(tmp_path.rglob("*"))
+
+    clock.now += 61
+    client.session_get(recent, "laps")
+    assert len(transport.calls) == 2
+    assert not any(tmp_path.rglob("*"))
+
+
+@pytest.mark.parametrize("ended", [None, timedelta(hours=-1), timedelta(hours=23, minutes=59)])
+def test_unfinished_or_just_finished_sessions_are_not_written_to_disk(tmp_path, ended):
+    client = caching_client(FakeTransport(ok([])), tmp_path)
+    client.session_get(session_ref(ended=ended), "laps")
+    assert not any(tmp_path.rglob("*"))
+
+
+def test_half_written_or_foreign_cache_files_are_ignored_and_replaced(tmp_path):
+    session = session_ref()
+    url = openf1.build_url("laps", [("session_key", 9161)])
+    path = tmp_path / "9161" / f"{hashlib.sha1(url.encode()).hexdigest()}.json"
+    path.parent.mkdir(parents=True)
+    path.write_text('{"url": "' + url + '", "data": [{"lap_num')  # cut off mid-write
+    (path.parent / f".{path.stem}.abc.tmp").write_text("[")  # a leftover temporary file
+
+    transport = FakeTransport(ok([{"lap_number": 1}]))
+    client = caching_client(transport, tmp_path)
+    assert client.session_get(session, "laps") == [{"lap_number": 1}]
+    assert len(transport.calls) == 1
+    assert json.loads(path.read_text()) == {"url": url, "data": [{"lap_number": 1}]}
+
+    path.write_text(json.dumps({"url": "https://example.com/other", "data": ["wrong"]}))
+    assert caching_client(FakeTransport(ok([{"lap_number": 2}])), tmp_path).session_get(session, "laps") == [{"lap_number": 2}]
+
+
+def test_failed_disk_write_leaves_no_partial_file_and_still_returns_data(tmp_path, monkeypatch):
+    def broken_replace(source, target):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(openf1.os, "replace", broken_replace)
+    transport = FakeTransport(ok([{"lap_number": 1}]))
+    client = caching_client(transport, tmp_path)
+
+    assert client.session_get(session_ref(), "laps") == [{"lap_number": 1}]
+    assert client.session_get(session_ref(), "laps") == [{"lap_number": 1}]  # from memory instead
+    assert len(transport.calls) == 1
+    assert [p for p in tmp_path.rglob("*") if p.is_file()] == []
