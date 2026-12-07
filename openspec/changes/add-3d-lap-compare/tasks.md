@@ -63,7 +63,7 @@
   - distinct colours for team-mates, reusing `driverColors`.
 
   Vitest.
-- [ ] 5.5 Add the loading, error and WebGL-unavailable states. Errors show the `detail`, a 503 has a retry button, and a failed lap shows its own error. Vitest.
+- [x] 5.5 Add the loading, error and WebGL-unavailable states. Errors show the `detail`, a 503 has a retry button, and a failed lap shows its own error. Vitest.
 
 ## 6. Track and environment
 

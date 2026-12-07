@@ -69,3 +69,6 @@ export type LapTrace = Provenance & {
   sample_interval_s: { position: number | null; car: number | null };
   notes: string[];
 };
+
+/** What the section hands the 3D scene for each selected lap. `trace` is null while it loads or when it failed. */
+export type SceneCar = { key: string; ref: LapRef; label: string; color: string; trace: LapTrace | null };
