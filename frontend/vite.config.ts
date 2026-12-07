@@ -13,6 +13,9 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           if (threeStack.test(id)) return 'three';
+          // Vite's lazy-import helper is shared by the main bundle and the 3D chunk; left alone, Rollup puts it
+          // in 'three' and the Overview then downloads the whole 3D stack. react-vendor is always loaded anyway.
+          if (id.includes('vite/preload-helper')) return 'react-vendor';
           if (id.includes('/node_modules/recharts/')) return 'charts';
           if (id.includes('/node_modules/react/') || id.includes('/node_modules/react-dom/') || id.includes('/node_modules/scheduler/')) return 'react-vendor';
         },

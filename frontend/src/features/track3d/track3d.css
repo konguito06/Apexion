@@ -1,0 +1,5 @@
+/* 3D Track section. Loaded with the section's lazy chunk, so the Overview build doesn't carry it. */
+.track3d-stage { position: relative; height: clamp(320px, 58vh, 620px); border: 1px solid var(--border); background: #0b0d10; overflow: hidden; }
+.track3d-canvas { position: absolute !important; inset: 0; }
+.track3d-stage-message { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 10px; padding: 24px; color: #a0a2aa; font: 11px var(--mono); line-height: 1.6; text-align: center; }
+.track3d-unsupported { max-width: 640px; margin: 0 auto; }
