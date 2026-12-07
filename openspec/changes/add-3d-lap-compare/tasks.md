@@ -49,7 +49,7 @@
 
   Pytest for a dropout, a glitch, a pit-in lap entering the pit lane, a brake value of 104, a standing start and a track that crosses itself.
 - [x] 4.4 Detect driving events on the source car samples, with corner association and `uncertainty_m`. Pytest for a braking zone, a single-sample blip, a lift without braking, and a track without corners.
-- [ ] 4.5 Add `GET /api/sessions/{year}/{event}/lap-traces/{driver}/{lap}` with `detection_rules`, `notes` and provenance. API tests for 200, an unknown driver or lap (404), an incomplete lap (404), and DRS unavailable in 2026.
+- [x] 4.5 Add `GET /api/sessions/{year}/{event}/lap-traces/{driver}/{lap}` with `detection_rules`, `notes` and provenance. API tests for 200, an unknown driver or lap (404), an incomplete lap (404), and DRS unavailable in 2026.
 
 ## 5. Frontend foundations
 

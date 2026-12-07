@@ -14,10 +14,12 @@ Caching follows the track's pattern: the payload of a finished session is writte
 under ``backend/.cache/track/<year>/<event-slug>/<session>/lap-traces/`` (temporary file, then ``os.replace``), and
 served from there before the session is even resolved, so no upstream service is asked. Anything else is kept in
 memory: 60 s for a session that is not final yet, like OpenF1's own responses, and 10 minutes when a finished
-session's payload could not be written.
+session's payload could not be written, or for a trace measured on a track without corners (so it gains them once
+the track is rebuilt with MultiViewer's corners).
 """
 from __future__ import annotations
 
+import re
 import threading
 import time
 from pathlib import Path
@@ -27,6 +29,7 @@ from . import driving_events, lap_samples, openf1, track
 from .lap_catalogue import Catalogue, Lap, build_catalogue
 
 CACHE_SCHEMA = 1  # bump when a payload changes, so old files are ignored
+_SAFE_CODE = re.compile(r"^[A-Z0-9]{1,8}$")  # driver codes (or car numbers) that may name a cache file
 UNWRITTEN_TTL_SECONDS = 600.0
 
 _clock = time.monotonic  # replaced in tests
@@ -114,6 +117,12 @@ def lap_trace(year: int, event: str, session: str | None, resolved: openf1.OpenF
     Raises ``openf1.NotFoundError`` for an unknown driver, a lap not driven, an incomplete lap, a lap without
     position or car samples, or a session without a track; ``openf1.OpenF1Error`` when OpenF1 fails.
     """
+    return _build_trace(year, event, session, resolved, code, number, client, multiviewer)[0]
+
+
+def _build_trace(year: int, event: str, session: str | None, resolved: openf1.OpenF1Session, code: str, number: int,
+                 client: openf1.OpenF1Client | None, multiviewer: openf1.OpenF1Client | None) -> tuple[dict, dict]:
+    """The trace payload and the track payload it was measured on."""
     client = client or openf1.default_client()
     lap = traceable_lap(session_catalogue(resolved, client), code, number, resolved)
     source = source_lap(lap)
@@ -138,7 +147,7 @@ def lap_trace(year: int, event: str, session: str | None, resolved: openf1.OpenF
     car_interval = lap_samples.median_interval([sample["t_s"] for sample in car])
     events = driving_events.lap_events(car, positions.t - t0, positions.distance, positions.xyz, line.corners,
                                        line.length, car_interval)
-    return {
+    payload = {
         "year": resolved.year,
         "event": resolved.meeting_name,
         "session": resolved.session_name,
@@ -156,6 +165,39 @@ def lap_trace(year: int, event: str, session: str | None, resolved: openf1.OpenF
         "notes": lap_samples.notes(positions, channels),
         "data_source": trace_data_source(lap, geometry),
     }
+    return payload, geometry
+
+
+def cached_trace(year: int, event: str, session: str | None, code: str, number: int) -> dict | None:
+    """A stored trace for the selection (memory first, then disk), or ``None``. Contacts no upstream service.
+
+    Raises ``openf1.UnsupportedSelectionError`` for practice and unknown session values, like resolution does.
+    """
+    key = track.cache_key(year, event, session)
+    code = str(code).strip().upper()
+    if not _SAFE_CODE.match(code):
+        return None  # not a driver code: never part of a cache path; resolution answers 404
+    return _cached(("trace", *key, code, int(number)), _trace_path(key, code, number))
+
+
+def session_trace_payload(year: int, event: str, session: str | None, code: str, number: int,
+                          resolved: openf1.OpenF1Session, client: openf1.OpenF1Client | None = None,
+                          multiviewer: openf1.OpenF1Client | None = None) -> dict:
+    """Build one lap's trace payload and cache it.
+
+    On disk only once the session is final and its track has corners, like the track itself: a trace measured on
+    a track built while MultiViewer was unavailable names no corners, so it is kept in memory for 10 minutes and
+    then rebuilt, picking up corners once the track has them.
+    """
+    client = client or openf1.default_client()
+    key = track.cache_key(year, event, session)
+    payload, geometry = _build_trace(year, event, session, resolved, code, number, client, multiviewer)
+    code = payload["driver"].upper()
+    final = client.is_final(resolved.date_end)
+    cornered = geometry.get("corners_source") == "multiviewer" and bool(geometry.get("corners"))
+    _store(("trace", *key, code, int(number)), _trace_path(key, code, number), payload, final=final,
+           ttl=None if cornered or not final else track.CORNERLESS_TTL_SECONDS)
+    return payload
 
 
 def position_samples(positions: lap_samples.Positions, t0: float) -> list[dict]:
@@ -190,6 +232,10 @@ def _folder(key: tuple[int, str, str]) -> Path:
 
 def _catalogue_path(key: tuple[int, str, str]) -> Path:
     return _folder(key) / f"catalogue-v{CACHE_SCHEMA}.json"
+
+
+def _trace_path(key: tuple[int, str, str], code: str, number: int) -> Path:
+    return _folder(key) / f"{code}-{int(number)}-v{CACHE_SCHEMA}.json"
 
 
 def _cached(key: tuple, path: Path) -> dict | None:
