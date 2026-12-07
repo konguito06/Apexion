@@ -89,7 +89,7 @@
 
 - [x] 8.1 Add the playback clock in refs: play/pause, speeds 0.25×–4×, finished cars waiting at the line, and keyboard shortcuts. Vitest for the clock logic.
 - [x] 8.2 Add the slider with time (default) and distance modes. Switching modes keeps the first car in place, and distance-mode playback runs at the first lap's pace. Vitest.
-- [ ] 8.3 Add the orbit, trackside (choose a corner) and chase cameras, with instant changes when reduced motion is preferred.
+- [x] 8.3 Add the orbit, trackside (choose a corner) and chase cameras, with instant changes when reduced motion is preferred.
 
 ## 9. Live panel and markers
 

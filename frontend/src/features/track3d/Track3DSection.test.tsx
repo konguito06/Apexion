@@ -5,9 +5,9 @@ import type { SceneProps } from './Scene';
 // jsdom has no WebGL: the scene is replaced by a marker listing each car and whether its trace arrived.
 const stub = vi.hoisted(() => ({ webgl: true, sceneThrows: false }));
 vi.mock('./Scene', () => ({
-  default: ({ track, cars }: SceneProps) => {
+  default: ({ track, cars, camera, reducedMotion }: SceneProps) => {
     if (stub.sceneThrows) throw new Error('Error creating WebGL context.');
-    return <div data-testid="scene" data-track={track.circuit_name}>{cars.map(car => <span key={car.key}>{`${car.label}:${car.trace ? 'ready' : 'none'}`}</span>)}</div>;
+    return <div data-testid="scene" data-track={track.circuit_name} data-camera={`${camera.mode}|${camera.corner?.number ?? '-'}|${camera.carKey}`} data-reduced-motion={String(reducedMotion)}>{cars.map(car => <span key={car.key}>{`${car.label}:${car.trace ? 'ready' : 'none'}`}</span>)}</div>;
   },
 }));
 vi.mock('./webgl', async importOriginal => ({ ...await importOriginal<typeof import('./webgl')>(), webglAvailable: () => stub.webgl }));
@@ -172,6 +172,36 @@ describe('Track3DSection playback', () => {
     fireEvent.keyDown(view, { key: 'Home' });
     fireEvent.keyDown(view, { key: 'ArrowRight' });
     expect(slider.getAttribute('aria-valuetext')).toBe('50 m');
+  });
+});
+
+describe('Track3DSection cameras', () => {
+  it('starts on orbit following the first selected lap, and passes the camera, corner and car to the scene', async () => {
+    stubReducedMotion(true);
+    stubSession();
+    renderSession();
+    const scene = await screen.findByTestId('scene');
+    await within(scene).findByText('NOR · L17:ready');
+    expect(scene.getAttribute('data-camera')).toBe('orbit|-|VER|18');
+    expect(scene.getAttribute('data-reduced-motion')).toBe('true');
+    const cameras = screen.getByRole('group', { name: 'Camera' });
+    fireEvent.change(within(cameras).getByRole('combobox', { name: 'Camera' }), { target: { value: 'trackside' } });
+    expect(scene.getAttribute('data-camera')).toBe('trackside|1|VER|18');
+    fireEvent.change(within(cameras).getByRole('combobox', { name: 'Trackside corner' }), { target: { value: '1' } });
+    expect(scene.getAttribute('data-camera')).toBe('trackside|2|VER|18');
+    fireEvent.change(within(cameras).getByRole('combobox', { name: 'Car to follow' }), { target: { value: 'NOR|17' } });
+    fireEvent.change(within(cameras).getByRole('combobox', { name: 'Camera' }), { target: { value: 'chase' } });
+    expect(scene.getAttribute('data-camera')).toBe('chase|-|NOR|17');
+  });
+
+  it('falls back to orbit and hides trackside without corners', async () => {
+    stubReducedMotion(true);
+    stubSession(url => (url.includes('/track?') ? json({ ...trackFixture, corners: [], corners_source: 'none' }) : undefined));
+    renderSession();
+    const scene = await screen.findByTestId('scene');
+    const camera = screen.getByRole('combobox', { name: 'Camera' }) as HTMLSelectElement;
+    expect([...camera.options].find(option => option.value === 'trackside')?.disabled).toBe(true);
+    expect(scene.getAttribute('data-camera')).toMatch(/^orbit\|-\|/);
   });
 });
 

@@ -5,6 +5,8 @@ import { ErrorBoundary } from '../../components/ErrorBoundary';
 import { loadLapCatalogue, loadLapTrace, loadTrack } from './api';
 import { DECORATIVE_NOTE } from './honesty';
 import { LapPicker } from './LapPicker';
+import { tracksideAvailable, type CameraChoice, type CameraMode } from './camera';
+import { CameraControls } from './CameraControls';
 import { PlaybackControls } from './PlaybackControls';
 import { createPlaybackTime, EMPTY_TIMELINE, timelineFor } from './playback';
 import { handlePlaybackKey, SHORTCUT_HINT } from './shortcuts';
@@ -52,6 +54,9 @@ function CompareLaps({ year, event, session }: Track3DSectionProps) {
   // The moment the cars show, read by the scene every frame (see playback.ts).
   const [playback] = useState(createPlaybackTime);
   const [reducedMotion] = useState(prefersReducedMotion);
+  const [cameraMode, setCameraMode] = useState<CameraMode>('orbit');
+  const [cornerIndex, setCornerIndex] = useState(0);
+  const [followKey, setFollowKey] = useState<string | null>(null);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
@@ -93,6 +98,13 @@ function CompareLaps({ year, event, session }: Track3DSectionProps) {
   const clock = usePlaybackClock(playback, timeline, reducedMotion);
   const sceneShown = webgl && track.status === 'ready';
 
+  // The chosen car defaults to the first selected lap and falls back to it when its lap is removed. Trackside needs corners.
+  const chosenKey = cars.some(car => car.key === followKey) ? followKey : (cars[0]?.key ?? null);
+  const corners = track.status === 'ready' ? track.data.corners : [];
+  const mode: CameraMode = cameraMode === 'trackside' && !tracksideAvailable(corners) ? 'orbit' : cameraMode;
+  const corner = mode === 'trackside' ? corners[Math.min(cornerIndex, corners.length - 1)] ?? null : null;
+  const camera = useMemo<CameraChoice>(() => ({ mode, corner, carKey: chosenKey }), [mode, corner, chosenKey]);
+
   const lapStatus = (ref: LapRef) => {
     const trace = traces[lapKey(ref)];
     if (!trace || trace.status === 'loading') return <p className="track3d-lap-status" role="status"><span className="loading-spinner" aria-hidden="true"/>Loading {ref.driver} lap {ref.lap}…</p>;
@@ -114,10 +126,14 @@ function CompareLaps({ year, event, session }: Track3DSectionProps) {
           : track.status === 'loading' ? <StageMessage><span className="loading-spinner" aria-hidden="true"/>Loading the track geometry… building it from OpenF1 positions takes a few seconds the first time.</StageMessage>
             : track.status === 'error' ? <StageMessage alert><span>{track.message}</span>{track.retryable && <button type="button" className="secondary" onClick={() => setTrackAttempt(count => count + 1)}><RefreshCw size={13} aria-hidden="true"/> Retry loading the track</button>}</StageMessage>
               : <ErrorBoundary fallback={() => <StageMessage alert>{WEBGL_UNAVAILABLE}</StageMessage>}>
-                <Suspense fallback={<StageMessage><span className="loading-spinner" aria-hidden="true"/>Loading the 3D view…</StageMessage>}><Scene track={track.data} cars={cars} playback={playback}/></Suspense>
+                <Suspense fallback={<StageMessage><span className="loading-spinner" aria-hidden="true"/>Loading the 3D view…</StageMessage>}><Scene track={track.data} cars={cars} playback={playback} camera={camera} reducedMotion={reducedMotion}/></Suspense>
               </ErrorBoundary>}
       </div>
-      {sceneShown && <PlaybackControls clock={clock}/>}
+      {sceneShown && <div className="track3d-bar">
+        <PlaybackControls clock={clock}/>
+        <CameraControls mode={mode} onModeChange={setCameraMode} corners={corners} cornerIndex={Math.min(cornerIndex, Math.max(corners.length - 1, 0))} onCornerChange={setCornerIndex}
+          cars={cars} carKey={chosenKey} onCarChange={setFollowKey}/>
+      </div>}
     </div>
     {track.status === 'ready' && <div className="data-provenance"><b>{track.data.provider}</b><span>{track.data.data_source}</span>{laps && <span>{laps.data_source}</span>}<span>{DECORATIVE_NOTE}</span></div>}
   </>;
