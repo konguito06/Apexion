@@ -1,9 +1,7 @@
 // A simple open-wheel car built from primitives: the car drawn until a realistic model is chosen and loaded
 // (tasks 7.4/7.5), and the fallback while it loads, if it fails and on phones. Imported only by the 3D scene.
 import { BoxGeometry, CylinderGeometry, Group, Mesh, MeshStandardMaterial, SphereGeometry, TorusGeometry, type BufferGeometry, type Material, type Object3D } from 'three';
-
-/** Tyre radius, also used to turn wheels from speed (design D10). */
-export const WHEEL_RADIUS_M = 0.36;
+import { WHEEL_RADIUS_M } from './wheels';
 
 /**
  * What the scene needs from any car body, stand-in or model. The body faces +x with its wheels on y = 0 and its
@@ -138,6 +136,12 @@ export function buildStandInCar(parts: StandInParts, color: string, castShadow =
   wheel(REAR_AXLE_X, -REAR_TRACK_Z, false);
 
   return { object, spin, steer, materials, dispose: () => materials.forEach(material => material.dispose()) };
+}
+
+/** Rolls every wheel to `rollAngle` and turns the front wheels by `steerAngle` (radians, positive left; see CarBody). */
+export function poseWheels(body: Pick<CarBody, 'spin' | 'steer'>, rollAngle: number, steerAngle: number): void {
+  for (const wheel of body.spin) wheel.rotation.z = -rollAngle;
+  for (const pivot of body.steer) pivot.rotation.y = steerAngle;
 }
 
 /** Opacity of a car while another is within 6 m of it. */

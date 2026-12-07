@@ -4,10 +4,14 @@ import { Group, Sprite, SpriteMaterial } from 'three';
 import type { CarStatus } from './CarStatusList';
 import { emptySample, sampleCentreline, type Centreline } from './geometry';
 import { carTime, type PlaybackTime } from './playback';
-import { emptyPlacement, headingFromTangent, labelRows, markOverlaps, pitchFromSlope, placeAtTime, type CarVisibility, type Placement } from './placement';
+import {
+  channelsAt, emptyChannels, emptyPlacement, headingFromTangent, labelRows, markOverlaps, pitchFromSlope, placeAtTime,
+  type CarVisibility, type ChannelValues, type Placement,
+} from './placement';
 import { labelTexture } from './sceneObjects';
-import { buildStandInCar, createStandInParts, disposeStandInParts, setCarOverlapped, type CarBody, type StandInParts } from './standInCar';
+import { buildStandInCar, createStandInParts, disposeStandInParts, poseWheels, setCarOverlapped, type CarBody, type StandInParts } from './standInCar';
 import type { LapTrace, SceneCar } from './types';
+import { advanceWheelAngle, steeringAngle } from './wheels';
 
 /** Label height as a fraction of the viewport (constant on screen, like the corner numbers). */
 const LABEL_SCREEN_HEIGHT = 0.03;
@@ -20,7 +24,13 @@ type CarRig = {
   root: Group;
   body: CarBody;
   label: Sprite;
+  /** The lap time shown this frame and the last, for wheel spin. */
+  time: number;
+  lastTime: number;
   placement: Placement;
+  channels: ChannelValues;
+  /** Accumulated wheel roll, ∫ v / r dt over the lap time shown. */
+  wheelAngle: number;
   overlapped: boolean;
   labelRow: number;
   dispose(): void;
@@ -42,7 +52,8 @@ export type CarsProps = {
 
 /**
  * The cars, placed on the centreline from their own samples (design D9). One frame loop places every car first, then
- * marks cars within 6 m of each other semi-transparent and stacks their labels. Nothing in the loop allocates, apart
+ * turns its wheels (spin from the measured speed, decorative steering from the track's curvature, D10), marks cars
+ * within 6 m of each other semi-transparent and stacks their labels. Nothing in the loop allocates, apart
  * from the status report when a car is hidden or shown again.
  */
 export function Cars({ cars, line, playback, shadows, onStatus }: CarsProps) {
@@ -72,7 +83,8 @@ export function Cars({ cars, line, playback, shadows, onStatus }: CarsProps) {
       const rig = rigs.current.get(drawn[i].key);
       if (!rig) { placements[i] = NOT_REGISTERED; continue; }
       const position = drawn[i].trace.position;
-      placements[i] = placeAtTime(position, carTime(playback.state, position), rig.placement);
+      rig.time = carTime(playback.state, position);
+      placements[i] = placeAtTime(position, rig.time, rig.placement);
     }
     markOverlaps(placements, line.length, overlaps);
     labelRows(placements, line.length, rows);
@@ -89,7 +101,11 @@ export function Cars({ cars, line, playback, shadows, onStatus }: CarsProps) {
         sampleCentreline(line, placements[i].distance, sample);
         rig.root.position.set(sample.x, sample.z, -sample.y); // track frame → three.js, as toThree
         rig.root.rotation.set(0, headingFromTangent(sample.tx, sample.ty), pitchFromSlope(sample.slope));
+        const speed = channelsAt(drawn[i].trace.car, rig.time, rig.channels).speed_kph;
+        rig.wheelAngle = advanceWheelAngle(rig.wheelAngle, speed, rig.time - rig.lastTime);
+        poseWheels(rig.body, rig.wheelAngle, steeringAngle(sample.curvature));
       }
+      rig.lastTime = rig.time;
       if (overlaps[i] !== rig.overlapped) { rig.overlapped = overlaps[i]; setCarOverlapped(rig.body, rig.overlapped); }
       if (rows[i] !== rig.labelRow) { rig.labelRow = rows[i]; rig.label.center.set(0.5, -rows[i] * LABEL_ROW_STEP); }
     }
@@ -137,7 +153,7 @@ function createRig(body: CarBody, text: string, color: string): CarRig {
   label.renderOrder = 11;
   root.add(label);
   return {
-    root, body, label, placement: emptyPlacement(), overlapped: false, labelRow: 0,
+    root, body, label, time: Number.NaN, lastTime: Number.NaN, placement: emptyPlacement(), channels: emptyChannels(), wheelAngle: 0, overlapped: false, labelRow: 0,
     dispose() { body.dispose(); material.dispose(); texture.dispose(); },
   };
 }

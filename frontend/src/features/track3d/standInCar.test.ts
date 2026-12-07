@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { Box3, Color, Mesh, Vector3 } from 'three';
-import { buildStandInCar, createStandInParts, disposeStandInParts, OVERLAP_OPACITY, setCarOverlapped, WHEEL_RADIUS_M, type StandInParts } from './standInCar';
+import { buildStandInCar, createStandInParts, disposeStandInParts, OVERLAP_OPACITY, poseWheels, setCarOverlapped, type StandInParts } from './standInCar';
+import { WHEEL_RADIUS_M } from './wheels';
 
 let parts: StandInParts | null = null;
 afterEach(() => { if (parts) disposeStandInParts(parts); parts = null; });
@@ -46,6 +47,23 @@ describe('stand-in car', () => {
     first.object.traverse(child => { if (child instanceof Mesh) meshes.push(child); });
     expect(meshes.every(mesh => mesh.castShadow)).toBe(true);
     expect(meshes.some(mesh => mesh.material === paint)).toBe(true);
+  });
+
+  it('rolls its wheels forward and steers the front ones left for positive angles', () => {
+    const body = car();
+    poseWheels(body, 0.3, 0.2);
+    body.object.updateMatrixWorld(true);
+    // The top of each wheel moves forward (+x) as the car rolls forward.
+    for (const wheel of body.spin) {
+      const top = wheel.localToWorld(new Vector3(0, WHEEL_RADIUS_M, 0));
+      const hub = wheel.getWorldPosition(new Vector3());
+      expect(top.x - hub.x).toBeGreaterThan(0);
+    }
+    // Front wheels point left of +x (towards -z in three.js); the rear ones don't steer.
+    for (const pivot of body.steer) expect(new Vector3(1, 0, 0).applyQuaternion(pivot.quaternion).z).toBeLessThan(0);
+    const rear = body.spin.filter(wheel => !body.steer.includes(wheel.parent!));
+    expect(rear).toHaveLength(2);
+    rear.forEach(wheel => expect(wheel.parent!.rotation.y).toBe(0));
   });
 
   it('turns semi-transparent while overlapping and back', () => {
