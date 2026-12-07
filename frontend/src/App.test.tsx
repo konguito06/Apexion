@@ -42,6 +42,25 @@ describe('Apexion navigation', () => {
     expect(scrollTo).toHaveBeenCalledWith({ top: 0, behavior: 'auto' });
   });
 
+  it('opens the lazy-loaded 3D Track section with the global selection', async () => {
+    provideResizeObserver();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const payload = url.endsWith('/api/seasons') ? { seasons: [2021] }
+        : url.endsWith('/api/health') ? { status: 'ok' }
+          : url.includes('/api/events') ? { events: [{ name: 'Bahrain Grand Prix', round: 1, sessions: ['Qualifying', 'Race'] }] } : null;
+      // FastF1 session data is unavailable here; 3D Track doesn't depend on it.
+      return payload ? new Response(JSON.stringify(payload), { status: 200 }) : new Response(JSON.stringify({ detail: 'FastF1 needs an F1 account.' }), { status: 503 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App />);
+    await screen.findByRole('option', { name: /Bahrain Grand Prix/ });
+    fireEvent.click(screen.getByRole('button', { name: '3D Track' }));
+    expect(screen.getByRole('button', { name: '3D Track' }).getAttribute('aria-current')).toBe('page');
+    expect(await screen.findByText(/3D Track covers 2023 onwards/)).toBeTruthy();
+    expect(fetchMock.mock.calls.some(([input]) => /\/track|\/lap-traces/.test(String(input)))).toBe(false);
+  });
+
   it('shows a non-blocking loading status while FastF1 event choices are being retrieved', async () => {
     provideResizeObserver();
     let finishSchedule!: (response: Response) => void;

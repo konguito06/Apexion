@@ -1,0 +1,36 @@
+/* 3D Track section. Loaded with the section's lazy chunk, so the Overview build doesn't carry it. */
+.track3d-stage { position: relative; height: clamp(320px, 58vh, 620px); border: 1px solid var(--border); background: #0b0d10; overflow: hidden; }
+.track3d-canvas { position: absolute !important; inset: 0; }
+.track3d-stage-message { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 10px; padding: 24px; color: #a0a2aa; font: 11px var(--mono); line-height: 1.6; text-align: center; }
+.track3d-unsupported { max-width: 640px; margin: 0 auto; }
+.track3d-stage-message.error { color: #f0a3a4; }
+
+/* Lap picker: up to four car cards, styled like Telemetry Lab's driver slots. */
+.track3d-picker { margin-bottom: 14px; }
+.track3d-slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
+.track3d-slot { align-content: start; }
+.track3d-slot .slot-tag { padding-right: 40px; }
+.track3d-field { display: grid; gap: 6px; }
+.track3d-field select { width: 100%; min-height: 40px; padding: 0 10px; border: 1px solid var(--border-strong); background: #0d0f13; color: #eee; font: 13px var(--display); cursor: pointer; }
+.track3d-field select:hover { background: #14171d; }
+.track3d-field select:focus { border-color: var(--red); outline: none; }
+.track3d-field option { background: #15181e; color: #eee; }
+.track3d-field option:disabled { color: #6f727a; }
+.track3d-lap-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.track3d-lap-summary > b { color: #fff; font: 500 15px var(--mono); }
+.lap-labels { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.lap-label { padding: 2px 6px; border: 1px solid #474950; color: #d1d2d6; font: 9px var(--mono); letter-spacing: .4px; text-transform: uppercase; }
+.lap-label.fastest { border-color: #b45cff88; color: #d6a8ff; }
+.lap-label.personal_best { border-color: #2fd47788; color: #7fe3a9; }
+.lap-label.deleted, .lap-label.red_flag { border-color: #e1060088; color: #ff8a98; }
+.lap-label.safety_car, .lap-label.vsc { border-color: #ffd23f88; color: #ffe07a; }
+.track3d-add { grid-column: auto; min-height: 150px; }
+
+/* Loading and error states. */
+.track3d-stage-message .secondary { margin-top: 4px; }
+.track3d-lap-status { display: flex; align-items: center; gap: 8px; margin: 0; color: #a0a2aa; font: 10px var(--mono); line-height: 1.5; }
+.track3d-lap-status.error { align-items: flex-start; flex-wrap: wrap; color: #f0a3a4; }
+.track3d-lap-status.error span { flex: 1 1 140px; overflow-wrap: anywhere; }
+.track3d-lap-status button { display: inline-flex; align-items: center; gap: 5px; min-height: 28px; padding: 0 9px; border: 1px solid #69393b; background: transparent; color: #f0a3a4; font: 10px var(--mono); cursor: pointer; }
+.track3d-lap-status button:hover { border-color: #f0a3a4; color: #fff; }
+.track3d-panel .data-provenance { margin: 14px 0 0; }
