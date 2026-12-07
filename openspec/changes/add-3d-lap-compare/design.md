@@ -145,14 +145,15 @@ A **clean lap** here is a lap with a lap time that is neither a pit-out nor a pi
 ### D5. Distance along the lap by projecting onto the centreline
 - Each position sample is projected onto the nearest centreline segment. The search runs in a window ahead of the previous match, so a crossover such as Suzuka's can't make it jump to the other part of the track.
 - Distances are unwrapped across the line (negative before it, beyond `length_m` after it) and then forced to never decrease with a running maximum. The spike saw projected distance go backwards 5 times in 20 laps, by 0.8–3.0 m.
-- **Glitch filter:** samples implying more than 400 km/h are dropped. Samples more than three track widths (36 m) from the centreline are dropped too, but only on laps not labelled `pit_in` or `pit_out`.
+- **Glitch filter:** samples more than three track widths (36 m) from the centreline are dropped first, but only on laps not labelled `pit_in` or `pit_out`. Then samples implying more than 400 km/h are dropped. Each timestamp is only good to about ±0.1 s (the feed's intervals range from 0.02 s to 1 s around a median of 0.24 s), so the implied speed is the straight-line distance over the time between the samples plus 0.2 s. Without that allowance a plain check on consecutive samples dropped 516 of 10,633 good samples on 21 recorded laps (8 % of one Las Vegas lap); with it, 12 remained, all in one stretch of a lap 1 with 95–114 m jumps. The filter keeps the largest set of samples in which no step between consecutive kept samples is too fast, so it drops a glitch rather than the good samples next to it (a greedy scan dropped the good samples after a sample that lagged behind at speed).
+- **Heights:** `z` is shifted by one constant per lap onto the track's datum (lowest centreline point 0): the median difference between the lap's source heights and the centreline heights at the same distances. The track payload does not carry the offset it subtracted, and this keeps the samples' own variation.
 - **Pit lane:** on `pit_in` and `pit_out` laps, samples more than three track widths from the centreline are the car on the feed's separate pit-lane line (up to 162 m away at Las Vegas). They are kept and flagged `pit_lane: true`. Their `distance_m` is still the projection onto the centreline and still never decreases. No pit-lane geometry is built.
 - Car samples carry no distance. Clients find the distance at a car sample's time by interpolating the position distances in time.
 - An event's `x`/`y`/`z` is the position interpolated at the event's time.
 - *Alternative:* integrating speed. Rejected: it drifts by 1–2 % and doesn't match the track's own distance.
 
 ### D6. Lap windows and labels
-- **Lap window:** from `date_start` to `date_start + lap_duration`. When `lap_duration` is null, it ends at the next lap's `date_start`; with no next lap either, the lap is `incomplete`.
+- **Lap window:** from `date_start` to `date_start + lap_duration`. When `lap_duration` is null, it ends at the next lap's `date_start`, but only when that comes within twice the session's median lap time; with no such next lap (or no `date_start`), the lap is `incomplete`. The bound matters: in Suzuka 2025 qualifying, seven laps without a time were followed by the driver's next lap 9–13 minutes later, after the car sat in the garage, which would have made a "lap" of 12 minutes.
 - **Pit and start laps:**
   - `pit_out` comes from `is_pit_out_lap`;
   - `pit_in` comes from `/pit` `lap_number`;
@@ -160,16 +161,23 @@ A **clean lap** here is a lap with a lap time that is neither a pit-out nor a pi
 - **Neutralisations:** `/race_control` messages are classified with `race_control._classify` into periods:
   - safety car until "safety car in this lap";
   - VSC until "VSC ending";
-  - red flag until the next restart message.
+  - red flag until the next restart message, or, failing that, the next track-wide green flag.
   
-  A lap gets the label when its window overlaps a period.
-- **Deleted laps:** `_classify` already returns `lap_deleted`. The car number and lap come from the message text (`CAR 1 (NOR) … LAP 5`); if the lap isn't in the text, match the deleted time against the driver's lap times.
-- **Qualifying phase:** the earliest message carrying each `qualifying_phase` marks that phase's start. A lap belongs to the phase whose window contains its start.
+  A red flag ends an open safety car or VSC, and a safety car ends an open VSC, so a period left open by a red flag (or a VSC turned into a safety car) cannot label the rest of the session. A "safety car in this lap" with no safety car open, after a red-flag restart, closes a safety-car period that began at the restart. A period that never ends runs to the end of the session. A lap gets the label when its window overlaps a period.
+- **Deleted laps:** `_classify` already returns `lap_deleted`. The car number and lap come from the message text (`CAR 1 (NOR) … LAP 5`); if the lap isn't in the text, match the deleted time against the driver's lap times. A later "REINSTATED" message for the same lap removes the label.
+- **Qualifying phase:** the earliest message carrying each `qualifying_phase` marks that phase's start. A lap belongs to the phase whose window contains its start; laps starting before the first phase belong to it.
+- **Order:** drivers by their fastest valid lap (then car number), laps by driver then lap number. A driver without a code is listed under the car number.
 - **`fastest` and `personal_best`:** computed over valid laps.
 
 ### D7. Driving events on the server, from source samples
-Events are detected with the thresholds in the lap-traces spec and computed for each trace request; this is cheap, and the raw data is already cached. Brake is 1 when the source value is above 0, else 0, because the source sends 0, 100 and sometimes 104. The corner is found by centreline distance, and the uncertainty uses the lap's median car-sample interval.
+Events are detected with the thresholds in the lap-traces spec when a trace is built; this is cheap, and the raw data is already cached. Brake is 1 when the source value is above 0, else 0, because the source sends 0, 100 and sometimes 104. The corner is found by centreline distance, and the uncertainty uses the lap's median car-sample interval.
+- The spec's `min_speed` and `throttle_on` define each other; they are resolved per braking zone (from a `brake_on` to the next): `throttle_on` is the first sample with the brake off and throttle of at least 10 % and rising, and `min_speed` the lowest speed before it. The brake-off condition was added because recorded laps show throttle rising while still braking (Monaco 2024: 9 → 16 % at 187 km/h; Las Vegas 2026: 100 → 104 % on the first braking sample).
+- `full_throttle` may be the `throttle_on` sample itself when throttle jumps past 98 % within one sample.
+- Following the spec, `brake_off`, `throttle_on` and `full_throttle` look for a corner ahead, so a throttle point just after the apex often names the next corner or none.
 - *Alternative:* detecting them in the browser, where the 2D Telemetry Lab already derives brake regions. Rejected: the server can test the thresholds with pytest, and phase B will need the same events.
+
+### D7a. Catalogue and trace caching
+A finished session's catalogue, and a trace measured on a track with corners, are written next to the session's track under `backend/.cache/track/<year>/<event-slug>/<session code>/lap-traces/` (`catalogue-v1.json`, `<CODE>-<lap>-v1.json`) and read before the session is resolved. Keeping them in the track's folder means clearing a track also clears what was measured on it, and the existing `track` volume covers them. A trace on a cornerless track stays in memory for 10 minutes, like the track; anything of a session that is not final, 60 s. `track.session_track` lets concurrent requests for one track share a single build, because a comparison asks for the track and two to four traces at once.
 
 ### D8. Frontend stack and loading
 - `three`, `@react-three/fiber` v8 (v9 needs React 19) and `@react-three/drei` v9, at exact versions.
@@ -282,7 +290,7 @@ The change is additive. Each row below is one branch and one pull request to `de
 
 The backend pull requests (2–4) ship first; their routes stay unused until the section ships. To roll back, revert the section and route pull requests.
 
-The cache folders can be deleted at any time and rebuild on demand. Compose gets one named volume each for `backend/.cache/openf1` and `backend/.cache/track`, next to the existing `fastf1-cache` volume. Remounting the whole `.cache` folder instead would hide the FastF1 data already stored in that volume.
+The cache folders can be deleted at any time and rebuild on demand. Compose gets one named volume each for `backend/.cache/openf1` and `backend/.cache/track` (which also holds the stored lap catalogues and traces), next to the existing `fastf1-cache` volume. Remounting the whole `.cache` folder instead would hide the FastF1 data already stored in that volume.
 
 ## Open Questions
 
