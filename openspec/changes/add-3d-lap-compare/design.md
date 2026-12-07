@@ -192,7 +192,7 @@ The reconstruction notice, the precision note, the brake on/off note and the lis
 
 ## Migration Plan
 
-The change is additive. Each row below is one branch and one pull request to `main`, merged only after Kong has approved it (see CLAUDE.md, Git workflow). A branch starts from `main` once the pull request it depends on has merged, or from that pull request's branch while it waits.
+The change is additive. Each row below is one branch and one pull request to `develop`, merged after Francisco or Kong has approved it (see CLAUDE.md, Git workflow). A branch starts from `develop` once the pull request it depends on has merged, or from that pull request's branch while it waits. Phase A goes to `main` as one tested `develop` → `main` pull request that Kong approves.
 
 | # | Branch | Tasks | Example commits |
 |---|---|---|---|

@@ -82,7 +82,11 @@ cd backend && .venv/bin/python -m app.evaluation --years 2022 2023 2024 --max-ev
   - Description: imperative, lower case, no trailing period, about 72 characters at most.
   - Breaking changes: `!` after the type or scope, plus a `BREAKING CHANGE:` footer.
   - One logical change per commit. Code and its tests go in the same commit.
-- **Never commit or push to `main`.** Work on a branch named `<type>/<topic>` (for example `feat/openf1-client` or `fix/vite-react-plugin`) that holds one logical unit of work, and open a pull request to `main`. Pull request titles use the Conventional Commits format too, because a squash merge turns the title into the commit on `main`.
-- **A pull request merges only after Kong (GitHub `konguito06`, the repository owner) has approved it.** Claude never merges.
+- **Two long-lived branches:** `main` is the real, released code. `develop` is the integration branch where finished work is merged and tested together before it goes to `main`.
+- **Never commit or push directly to `main` or `develop`.** Work on a branch named `<type>/<topic>` (for example `feat/openf1-client` or `fix/vite-react-plugin`) that holds one logical unit of work, started from `develop`, and open a pull request to `develop`. Pull request titles use the Conventional Commits format too, because a squash merge turns the title into the commit.
+- **Approvals:**
+  - A pull request into `develop` merges after Francisco (GitHub `FMendes99`) or Kong (GitHub `konguito06`, the repository owner) has approved it.
+  - `main` only receives pull requests from `develop`, after everything has been tested together on `develop`, and those merge only after Kong has approved them.
+  - Claude never merges.
 - When a branch depends on another that hasn't merged yet, start it from that branch and point its pull request at that branch until the first one merges.
 - Older commits on `main` predate this convention. Don't rewrite them.

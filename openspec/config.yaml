@@ -24,8 +24,9 @@ context: |
       illustrative values are explicitly labelled as such.
     - Session routes are /api/sessions/{year}/{event}/... with a `session` query parameter (default "R").
     - Unit tests use small synthetic fixtures; they must not need network access or F1 credentials.
-    - Git: every commit follows Conventional Commits 1.0.0. Work happens on `<type>/<topic>` branches, never
-      directly on main, and pull requests merge only after Kong (GitHub konguito06) has approved them.
+    - Git: every commit follows Conventional Commits 1.0.0. Work happens on `<type>/<topic>` branches started from
+      `develop`, never directly on `develop` or `main`. Pull requests go to `develop` and merge after Francisco (FMendes99) or
+      Kong (GitHub konguito06) approves; `develop` is tested as a whole and goes to `main` only with Kong's approval.
 
   Domain notes (as of November 2026):
     - Since about 15 October 2026 F1's timing archive rejects anonymous requests; FastF1 needs
