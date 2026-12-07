@@ -66,6 +66,8 @@ log = logging.getLogger(__name__)
 _clock = time.monotonic  # replaced in tests
 _memory: dict[tuple[int, str, str], tuple[float, dict]] = {}
 _memory_guard = threading.Lock()
+_build_locks: dict[tuple[int, str, str], threading.Lock] = {}
+_build_locks_guard = threading.Lock()
 
 
 @dataclass(frozen=True)
@@ -286,9 +288,24 @@ def cached_track(year: int, event: str, session: str | None) -> dict | None:
 def session_track(year: int, event: str, session: str | None, resolved: openf1.OpenF1Session,
                   client: openf1.OpenF1Client | None = None,
                   multiviewer: openf1.OpenF1Client | None = None) -> dict:
-    """Build the selection's track payload and cache it (disk only when final and with corners)."""
+    """Build the selection's track payload and cache it (disk only when final and with corners).
+
+    Concurrent requests for the same track share one build: the track route and several lap traces often ask at
+    once. Whoever waits gets the stored result; after a failed build the next caller tries again.
+    """
     client = client or openf1.default_client()
     key = cache_key(year, event, session)
+    with _build_locks_guard:
+        lock = _build_locks.setdefault(key, threading.Lock())
+    with lock:
+        stored = cached_track(year, event, session)
+        if stored is not None:
+            return stored
+        return _build_and_store(key, resolved, client, multiviewer)
+
+
+def _build_and_store(key: tuple[int, str, str], resolved: openf1.OpenF1Session, client: openf1.OpenF1Client,
+                     multiviewer: openf1.OpenF1Client | None) -> dict:
     geometry = build_geometry(resolved, client, multiviewer)
     payload = track_payload(resolved, geometry)
     final = client.is_final(resolved.date_end)

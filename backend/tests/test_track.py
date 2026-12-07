@@ -954,3 +954,33 @@ def test_suzuka_2025_qualifying_end_to_end_from_recorded_data(api):
     assert body["corners_source"] == "multiviewer" and body["rotation_deg"] == 49
     assert [corner["number"] for corner in corners] == list(range(1, 19))
     assert corners[0]["side"] == "right"
+
+
+def test_concurrent_requests_for_the_same_track_share_one_build(api, monkeypatch):
+    import threading
+    import time
+
+    _, transport = kidney_session()
+    api(transport)
+    real_build = track.build_geometry
+    builds = []
+
+    def slow_build(*args, **kwargs):
+        builds.append(1)
+        time.sleep(0.2)  # long enough for every other request to arrive while this one builds
+        return real_build(*args, **kwargs)
+
+    monkeypatch.setattr(track, "build_geometry", slow_build)
+    results = []
+
+    def request():
+        results.append(track.session_track(2025, "Japanese Grand Prix", "Q", SESSION))
+
+    threads = [threading.Thread(target=request) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert len(builds) == 1 and len(results) == 4
+    assert all(result == results[0] for result in results)
