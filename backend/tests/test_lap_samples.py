@@ -96,12 +96,25 @@ def test_a_sample_stepping_back_keeps_the_previous_distance_and_is_not_dropped()
 def test_a_sample_far_behind_at_speed_is_dropped_without_its_good_neighbours():
     shape = Shape(oval)
     samples, _ = flying(shape)
-    index = 100  # 22 m behind where it should be: plausible from the sample before, not to the sample after
-    samples = with_sample(samples, index, shape.at(SPEED * samples.t[index] - 22.0)[0])
+    index = 100  # 70 m behind where it should be: 50 m backwards, then 90 m forward in 0.25 s
+    samples = with_sample(samples, index, shape.at(SPEED * samples.t[index] - 70.0)[0])
 
     result = ls.process_positions(samples, track_line(shape), pit_lap=False)
 
     assert result.dropped_fast == 1 and samples.t[index] not in result.t
+
+
+def test_jittered_timestamps_within_their_precision_are_not_glitches():
+    shape = Shape(oval)
+    samples, _ = flying(shape)
+    t = samples.t.copy()
+    t[1::4] += 0.11  # some samples stamped late: 20 m steps that look 0.14 s or 0.36 s apart, as in the feed
+    jittered = LapSamples(t=t, xyz=samples.xyz, t_start=samples.t_start, t_end=samples.t_end)
+
+    result = ls.process_positions(jittered, track_line(shape), pit_lap=False)
+
+    assert result.dropped == 0 and len(result.t) == len(t)
+    assert np.all(np.diff(result.distance) >= 0)
 
 
 # Glitches, dropouts and the pit lane ----------------------------------------------------------------------------
@@ -117,7 +130,7 @@ def test_a_dropout_stays_a_gap():
     assert not ((result.t > 20.0) & (result.t < 23.5)).any()  # nothing filled in
     assert result.distance == pytest.approx(SPEED * result.t, abs=0.5)  # and the distance picks up after it
     notes = ls.notes(result, [])
-    assert "Position samples have 1 gap longer than 1 s (longest 3.5 s); gaps are not filled." in notes
+    assert "Position samples have 1 gap longer than 1 s (longest 3.50 s); gaps are not filled." in notes
 
 
 def test_a_sample_200_m_off_the_track_is_dropped_and_counted_in_the_notes():

@@ -9,9 +9,11 @@ Position samples, in this order:
    that is neither a pit-in nor a pit-out lap, and is dropped. On pit laps it is the car on the timing feed's
    separate pit-lane line: it is kept and flagged ``pit_lane``.
 2. **Too fast:** the largest set of samples in which no step from one kept sample to the next implies more than
-   400 km/h (straight-line distance over time) is kept, and the rest are dropped. That drops a glitch itself, never
-   the good samples around it, even when the glitch is the first sample or only looks wrong next to the sample
-   after it.
+   400 km/h is kept, and the rest are dropped. The implied speed is the straight-line distance over the time
+   between the samples plus 0.2 s, because each timestamp is only good to about ±0.1 s: the feed's intervals range
+   from 0.02 s to 1 s around a median of 0.24 s, and without the allowance 5 % of good samples (516 of 10,633 on 21
+   recorded laps) would look too fast. Keeping the largest plausible set drops a glitch itself, never the good
+   samples around it, even when the glitch is the first sample or only looks wrong next to the sample after it.
 3. **Distance:** the kept samples are projected onto the track's centreline with the windowed projection of
    ``track_geometry`` (a track that crosses itself cannot pull a sample onto the other branch), unwrapped so that
    the lap start lies within half a lap of 0 (negative before the line, beyond the length after it), and made to
@@ -32,7 +34,8 @@ import numpy as np
 from .openf1 import parse_time
 from .track_geometry import MAX_OFFSET_M, MAX_SPEED_MPS, ClosedLine, LapSamples
 
-SPEED_TOLERANCE_M = 1.0  # positions come in 0.1 m steps and nearly simultaneous samples must not count as fast
+SPEED_TOLERANCE_M = 1.0  # positions come in 0.1 m steps
+TIMESTAMP_ALLOWANCE_S = 0.2  # two timestamps, each good to about ±0.1 s
 SPEED_CHAIN_REACH = 120  # about 30 s of samples: longer runs of glitches are not expected
 LONG_GAP_S = 1.0
 
@@ -132,7 +135,8 @@ def process_positions(samples: LapSamples, track: TrackLine, pit_lap: bool) -> P
 
 def plausible_speed(t: np.ndarray, xy: np.ndarray, max_speed: float = MAX_SPEED_MPS) -> np.ndarray:
     """Which samples to keep: the largest set in which no step between consecutive kept samples implies more than
-    ``max_speed``. Ties keep the later samples. A chain may skip up to ``SPEED_CHAIN_REACH`` samples at once."""
+    ``max_speed``, allowing ``TIMESTAMP_ALLOWANCE_S`` for the timestamps' precision. Ties keep the later samples. A
+    chain may skip up to ``SPEED_CHAIN_REACH`` samples at once."""
     t, xy = np.asarray(t, dtype=float), np.asarray(xy, dtype=float).reshape(-1, 2)
     count = len(t)
     keep = np.zeros(count, dtype=bool)
@@ -143,7 +147,7 @@ def plausible_speed(t: np.ndarray, xy: np.ndarray, max_speed: float = MAX_SPEED_
     previous = np.full(count, -1)
     for index in range(1, count):
         before = np.arange(max(0, index - SPEED_CHAIN_REACH), index)
-        reach = max_speed * np.abs(t[index] - t[before]) + SPEED_TOLERANCE_M
+        reach = max_speed * (np.abs(t[index] - t[before]) + TIMESTAMP_ALLOWANCE_S) + SPEED_TOLERANCE_M
         plausible = np.hypot(*(xy[index] - xy[before]).T) <= reach
         if plausible.any():
             chains = np.where(plausible, best[before], 0)
@@ -237,7 +241,7 @@ def notes(positions: Positions, car_channels: Sequence[dict]) -> list[str]:
     long_gaps = gaps[gaps > LONG_GAP_S]
     if len(long_gaps):
         result.append(f"Position samples have {_count(len(long_gaps), 'gap', 'gaps')} longer than {LONG_GAP_S:g} s "
-                      f"(longest {long_gaps.max():.1f} s); gaps are not filled.")
+                      f"(longest {long_gaps.max():.2f} s); gaps are not filled.")
     for channel in car_channels:
         if not channel["available"]:
             result.append(f"The source publishes no {CHANNEL_LABELS.get(channel['name'], channel['name'])} values "
