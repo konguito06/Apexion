@@ -2,6 +2,7 @@
 import json
 import re
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 import numpy as np
@@ -11,6 +12,8 @@ from app import openf1, track
 from app import track_geometry as tg
 
 BASE_TIME = datetime(2025, 4, 5, 6, 0, tzinfo=timezone.utc)
+FIXTURES = Path(__file__).parent / "fixtures"
+TODAY = datetime(2026, 12, 7, tzinfo=timezone.utc)  # the 2025 sessions are long final
 
 
 # Synthetic circuits and laps -----------------------------------------------------------------------------
@@ -302,11 +305,13 @@ def _when(value):
 
 
 class SyntheticOpenF1:
-    """Fake transport serving synthetic ``/laps``, ``/pit`` and ``/location`` like OpenF1 (404 for no rows), and
-    MultiViewer's circuit: ``circuit`` is its payload, an HTTP status to answer with, or ``None`` for 404."""
+    """Fake transport serving synthetic ``/laps``, ``/pit`` and ``/location`` like OpenF1 (404 for no rows), the
+    recorded ``/meetings`` and ``/sessions`` year lists, and MultiViewer's circuit: ``circuit`` is its payload, an
+    HTTP status to answer with, or ``None`` for 404. Endpoints in ``failing`` answer 502."""
 
-    def __init__(self, laps, location, pits=(), circuit=None):
+    def __init__(self, laps, location, pits=(), circuit=None, failing=()):
         self.laps, self.location, self.pits, self.circuit = laps, location, list(pits), circuit
+        self.failing = set(failing)
         self.calls = []
 
     def __call__(self, url, headers, timeout):
@@ -318,6 +323,11 @@ class SyntheticOpenF1:
         parts = urlsplit(url)
         endpoint = parts.path.rsplit("/", 1)[-1]
         filters = [_QUERY_ITEM.match(unquote(item)).groups() for item in parts.query.split("&") if item]
+        if endpoint in self.failing:
+            return openf1.Response(502, {}, b'{"detail": "Bad Gateway"}')
+        if endpoint in ("meetings", "sessions"):
+            year = dict((field, value) for field, _, value in filters)["year"]
+            return openf1.Response(200, {}, (FIXTURES / "openf1" / f"{endpoint}_{year}.json").read_bytes())
         rows = {"laps": self.laps, "pit": self.pits, "location": self.location}.get(endpoint)
         if rows is None:
             return openf1.Response(404, {}, b'{"detail": "Not Found"}')
@@ -344,15 +354,14 @@ def synthetic_session(shape, drivers=((1, 1.02, 1, 0.0), (4, 1.01, 2, 7.0), (81,
     return laps, location
 
 
-def offline_client(transport, tmp_path, **kwargs):
+def offline_client(transport, tmp_path, today=TODAY, **kwargs):
     clock = {"now": 0.0}
 
     def sleep(seconds):
         clock["now"] += seconds
 
     return openf1.OpenF1Client(transport=transport, clock=lambda: clock["now"], sleep=sleep, jitter=lambda: 0.0,
-                               cache_dir=tmp_path / "openf1",
-                               now=lambda: datetime(2026, 12, 7, tzinfo=timezone.utc), **kwargs)
+                               cache_dir=tmp_path / "openf1", now=lambda: today, schedule=lambda year: [], **kwargs)
 
 
 def offline_multiviewer(transport, tmp_path):
@@ -709,3 +718,239 @@ def test_multiviewer_is_asked_for_the_session_year_with_the_generic_user_agent(t
     assert circuit.year == 2023  # MultiViewer may answer with an older outline; its corners are still used
     assert circuit.corners == ({"number": 1, "letter": "", "x": 5.0, "y": 6.0, "angle_deg": 12.5},)
     assert circuit.rotation_deg == 49.0
+
+
+# 3.5 Route, cache and honesty -------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def api(monkeypatch, tmp_path):
+    """The app's track route served offline: ``api(transport)`` installs the shared OpenF1 and MultiViewer clients
+    on that transport and returns a test client. ``api.clock`` drives the track cache's clock and ``api.restart()``
+    forgets everything kept in memory, as a server restart would."""
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(track, "CACHE_DIR", tmp_path / "track")
+    monkeypatch.setattr(track, "_memory", {})
+    monkeypatch.setattr(track, "_clock", lambda: clock["now"])
+
+    def install(transport, today=TODAY):
+        monkeypatch.setattr(openf1, "_default", offline_client(transport, tmp_path, today=today))
+        monkeypatch.setattr(track, "_multiviewer", offline_multiviewer(transport, tmp_path))
+        return TestClient(app)
+
+    def restart():
+        track._memory.clear()
+
+    install.clock, install.restart, install.cache_dir = clock, restart, tmp_path / "track"
+    return install
+
+
+TRACK_URL = "/api/sessions/2025/Japanese Grand Prix/track"
+CACHE_FILE = Path("2025") / "japanese-grand-prix" / "Q" / f"v{track.SCHEMA_VERSION}.json"
+
+
+def kidney_session(circuit="corners", **kwargs):
+    shape = Shape(kidney)
+    left, right = bends(shape)
+    if circuit == "corners":  # numbered in lap order
+        in_order = sorted([(left, 120.0), (right, -60.0)])
+        circuit = multiviewer_payload([(number, tuple(shape.at(s)[0, :2]), angle, {})
+                                       for number, (s, angle) in enumerate(in_order, start=1)], year=2023)
+    laps, location = synthetic_session(shape, **kwargs)
+    return shape, SyntheticOpenF1(laps, location, circuit=circuit)
+
+
+def refuse_everything(url, headers, timeout):
+    raise AssertionError(f"no upstream request expected, got {url}")
+
+
+def test_track_route_returns_the_geometry_with_its_provenance(api):
+    shape, transport = kidney_session()
+
+    response = api(transport).get(TRACK_URL, params={"session": "Q"})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert set(body) == {"year", "event", "session", "circuit_name", "coordinate_system", "centreline", "length_m",
+                         "width_m", "width_source", "corners", "start_finish", "rotation_deg", "elevation_source",
+                         "corners_source", "source_laps", "provider", "data_source"}
+    assert (body["year"], body["event"], body["session"], body["circuit_name"]) == (
+        2025, "Japanese Grand Prix", "Qualifying", "Suzuka")
+    assert body["coordinate_system"]["units"] == "m" and body["coordinate_system"]["up"] == "z"
+    assert "timing feed" in body["coordinate_system"]["note"]
+    points = body["centreline"]
+    assert set(points[0]) == {"x", "y", "z", "distance_m", "curvature"}
+    xy = np.array([[point["x"], point["y"]] for point in points])
+    assert np.hypot(*np.diff(np.vstack([xy, xy[:1]]), axis=0).T).max() <= 2.0  # closed, at most 2 m apart
+    assert points[0]["distance_m"] == 0 and all(a["distance_m"] < b["distance_m"] for a, b in zip(points, points[1:]))
+    assert body["length_m"] == pytest.approx(shape.length, rel=0.002)
+    assert body["width_m"] == 12.0 and body["width_source"] == "nominal"
+    assert body["start_finish"] == pytest.approx({**{key: points[0][key] for key in ("x", "y", "z")},
+                                                  "heading_deg": body["start_finish"]["heading_deg"]})
+    assert body["corners_source"] == "multiviewer" and body["rotation_deg"] == 49.0
+    assert [corner["number"] for corner in body["corners"]] == sorted(corner["number"] for corner in body["corners"])
+    left, right = bends(shape)
+    assert [corner["side"] for corner in body["corners"]] == (["left", "right"] if left < right else ["right", "left"])
+    assert body["elevation_source"] == "none"  # the kidney is flat
+    assert [(lap["driver_number"], lap["lap_number"]) for lap in body["source_laps"]] == [(1, 2), (4, 2), (81, 2)]
+    assert body["provider"] == "OpenF1"
+    text = body["data_source"]
+    assert text.startswith("OpenF1 (api.openf1.org): unofficial public F1 timing data.")
+    for phrase in ("reconstructed", "approximate, not surveyed", "reference line", "not a racing line",
+                   "12 m width is nominal", "MultiViewer (api.multiviewer.app) (from its 2023 outline)", "flat"):
+        assert phrase in text
+    assert "kerb" not in json.dumps(body["corners"]) and "kerbs" not in body  # no kerbs, run-off or scenery
+
+
+def test_track_route_passes_the_alignment_and_length_checks(api):
+    shape = Shape(hilly_oval)
+    runs = [drive(shape, driver, pace=pace, seed=seed, offset_s=offset)
+            for driver, pace, seed, offset in ((1, 1.02, 1, 0.0), (4, 1.01, 2, 7.0), (81, 1.0, 3, 13.0))]
+    transport = SyntheticOpenF1([row for run in runs for row in run[1]], [row for run in runs for row in run[0]])
+
+    body = api(transport).get(TRACK_URL, params={"session": "Qualifying"}).json()
+
+    centreline = tg.ClosedLine(np.array([[point["x"], point["y"]] for point in body["centreline"]]))
+    fastest = samples(runs[0][0], lap_of(runs[0][1], 2))
+    assert tg.share_within(centreline, fastest.xyz[fastest.in_lap, :2], 1.0) >= 0.95
+    car = runs[0][2]
+    travelled = tg.speed_integrated_distance([openf1.parse_time(row["date"]).timestamp() for row in car],
+                                             [row["speed"] for row in car], fastest.t_start, fastest.t_end)
+    assert body["length_m"] == pytest.approx(travelled, rel=0.02)
+    assert body["elevation_source"] == "position_data"
+    heights = np.array([point["z"] for point in body["centreline"]])
+    assert heights.min() == 0 and heights.max() == pytest.approx(30.0, abs=0.3)
+
+
+def test_track_route_answers_404_when_no_clean_lap_has_positions(api):
+    shape = Shape(oval)
+    laps, _ = synthetic_session(shape)
+
+    response = api(SyntheticOpenF1(laps, [])).get(TRACK_URL, params={"session": "Q"})
+
+    assert response.status_code == 404
+    assert "has no position data to build the track from" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("path, session, code, text", [
+    ("/api/sessions/2022/Japanese Grand Prix/track", "Q", 422, "2023 onwards"),
+    (TRACK_URL, "Practice 1", 422, "Practice sessions are not supported yet"),
+    ("/api/sessions/2025/Atlantis Grand Prix/track", "Q", 404, "No OpenF1 meeting"),
+])
+def test_track_route_maps_selection_errors(api, path, session, code, text):
+    _, transport = kidney_session()
+
+    response = api(transport).get(path, params={"session": session})
+
+    assert response.status_code == code and text in response.json()["detail"]
+
+
+def test_track_route_answers_503_naming_openf1_when_it_fails(api):
+    _, transport = kidney_session()
+    transport.failing = {"laps"}
+
+    response = api(transport).get(TRACK_URL, params={"session": "Q"})
+
+    assert response.status_code == 503
+    assert "OpenF1" in response.json()["detail"] and "502" in response.json()["detail"]
+
+
+def test_a_finished_track_with_corners_is_served_from_disk_after_a_restart_without_upstream_requests(api):
+    _, transport = kidney_session()
+    first = api(transport).get(TRACK_URL, params={"session": "Q"})
+    assert (api.cache_dir / CACHE_FILE).exists()
+
+    api.restart()
+    client = api(refuse_everything)
+    again = client.get(TRACK_URL, params={"session": "Q"})
+    alias = client.get(TRACK_URL, params={"session": "Qualifying"})
+
+    assert again.status_code == 200 and again.json() == first.json()
+    assert alias.json() == first.json()  # Q and Qualifying are the same session, and share one file
+
+
+def test_a_track_built_during_a_multiviewer_outage_stays_in_memory_and_gains_corners_on_a_rebuild(api):
+    _, transport = kidney_session(circuit=503)
+    client = api(transport)
+
+    outage = client.get(TRACK_URL, params={"session": "Q"}).json()
+
+    assert outage["corners"] == [] and outage["rotation_deg"] == 0.0 and outage["corners_source"] == "none"
+    assert "no corners or map rotation because the circuit outline service" in outage["data_source"]
+    assert outage["centreline"] and outage["start_finish"]
+    assert not (api.cache_dir / CACHE_FILE).exists()  # never written to disk
+
+    transport.circuit = kidney_session()[1].circuit  # MultiViewer is back
+    calls = len(transport.calls)
+    api.clock["now"] += 300  # within ten minutes: still the cornerless track, without asking anyone
+    assert client.get(TRACK_URL, params={"session": "Q"}).json() == outage
+    assert len(transport.calls) == calls
+
+    api.clock["now"] += 301  # more than ten minutes after it was built
+    rebuilt = client.get(TRACK_URL, params={"session": "Q"}).json()
+
+    assert rebuilt["corners_source"] == "multiviewer" and len(rebuilt["corners"]) == 2
+    assert rebuilt["rotation_deg"] == 49.0
+    assert transport.calls[calls:] == ["https://api.multiviewer.app/api/v1/circuits/46/2025"]  # OpenF1 is cached
+    assert (api.cache_dir / CACHE_FILE).exists()
+
+
+def test_a_track_of_a_session_that_is_not_final_is_not_written_to_disk(api):
+    _, transport = kidney_session()
+    client = api(transport, today=datetime(2025, 4, 5, 8, 0, tzinfo=timezone.utc))  # an hour after it ended
+
+    body = client.get(TRACK_URL, params={"session": "Q"}).json()
+
+    assert body["corners_source"] == "multiviewer"
+    assert not (api.cache_dir / CACHE_FILE).exists()
+    assert not list((api.cache_dir.parent / "openf1").rglob("*.json"))  # OpenF1 keeps it in memory too
+
+
+def test_a_corrupt_track_file_is_ignored_and_replaced(api):
+    _, transport = kidney_session()
+    path = api.cache_dir / CACHE_FILE
+    path.parent.mkdir(parents=True)
+    path.write_text('{"schema": 1, "key": [2025, "japanese-grand-prix", "Q"], "track": {"centrel')
+
+    response = api(transport).get(TRACK_URL, params={"session": "Q"})
+
+    assert response.status_code == 200 and response.json()["corners_source"] == "multiviewer"
+    assert json.loads(path.read_text())["track"]["length_m"] == response.json()["length_m"]
+
+
+def test_suzuka_2025_qualifying_end_to_end_from_recorded_data(api):
+    """Real OpenF1 and MultiViewer responses (trimmed): the 1 m and 2 % checks, the crossover bridge, corners."""
+    recorded = json.loads((FIXTURES / "track" / "suzuka_2025_q.json").read_text())
+    transport = SyntheticOpenF1(recorded["laps"], recorded["location"], circuit=recorded["multiviewer"])
+
+    response = api(transport).get(TRACK_URL, params={"session": "Q"})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [(lap["driver_number"], lap["lap_number"]) for lap in body["source_laps"]] == [(1, 16), (4, 14), (81, 17)]
+    centreline = tg.ClosedLine(np.array([[point["x"], point["y"]] for point in body["centreline"]]))
+    fastest = samples(recorded["location"], track.SourceLap(1, 16, 86.983, openf1.parse_time("2025-04-05T07:07:05.543+00:00")))
+    assert tg.share_within(centreline, fastest.xyz[fastest.in_lap, :2], 1.0) >= 0.95
+    car = [row for row in recorded["car_data"]]
+    travelled = tg.speed_integrated_distance([openf1.parse_time(row["date"]).timestamp() for row in car],
+                                             [row["speed"] for row in car], fastest.t_start, fastest.t_end)
+    assert body["length_m"] == pytest.approx(travelled, rel=0.02)
+    # Elevation: 40 m of it, no gradient above 20 %, and no dip where one sample per lap reports the road below
+    # the bridge (the lower road crosses under it at about (-590, -161)).
+    heights = np.array([point["z"] for point in body["centreline"]])
+    assert body["elevation_source"] == "position_data" and heights.min() == 0
+    assert heights.max() == pytest.approx(40.0, abs=1.5)
+    spacing = body["centreline"][1]["distance_m"]
+    assert (np.abs(np.diff(np.append(heights, heights[0]))) / spacing).max() <= 0.2 + 1e-6
+    bridge = int(np.argmin(np.hypot(*(centreline.points - [-590.1, -161.3]).T)))
+    around = heights[np.arange(bridge - 60, bridge + 61) % len(heights)]
+    assert around.max() - around.min() < 0.5
+    # Corners: all 18, in number order along the lap, T1 a right-hander.
+    corners = body["corners"]
+    assert body["corners_source"] == "multiviewer" and body["rotation_deg"] == 49
+    assert [corner["number"] for corner in corners] == list(range(1, 19))
+    assert corners[0]["side"] == "right"

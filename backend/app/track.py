@@ -12,13 +12,25 @@ either, so there is no outline-only fallback: the route answers 404.
 Corner numbers and the usual map rotation come from MultiViewer's circuit API (unofficial and undocumented). It
 may answer with an older layout's outline; only its corners are used, projected onto the session's own
 centreline. MultiViewer failing never fails the track: it is then built without corners or rotation.
+
+Caching: a track built from a finished session with corners is written to
+``backend/.cache/track/<year>/<event-slug>/<session>/v<schema>.json`` (temporary file, then ``os.replace``) and
+served from there, also after a restart, before the session is even resolved, so no upstream service is asked.
+A track built without corners is never written to disk: it is kept in memory for 10 minutes and then rebuilt,
+so corners appear once MultiViewer is back (the rebuild only costs the MultiViewer call, because the OpenF1
+responses are cached). A track of a session that is not final yet is kept in memory like OpenF1's own responses.
 """
 from __future__ import annotations
 
+import json
 import logging
+import os
+import tempfile
 import threading
+import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -41,8 +53,19 @@ LAP_PADDING = timedelta(seconds=2)  # the same window the lap traces use, so the
 MULTIVIEWER_URL = "https://api.multiviewer.app/api/v1"
 MULTIVIEWER_RETRIES = 2  # decoration only: give up sooner than for OpenF1
 MULTIVIEWER_TIMEOUT_SECONDS = 10.0
+CACHE_DIR = Path(__file__).resolve().parents[1] / ".cache" / "track"
+SCHEMA_VERSION = 1  # bump when the payload changes, so old files are ignored
+CORNERLESS_TTL_SECONDS = 600.0
+WIDTH_M = 12.0  # nominal, not measured
+COORDINATE_NOTE = (
+    "Origin and axes are those of the F1 timing feed's position data (as served by OpenF1), converted from "
+    "decimetres to metres: right-handed with z up. Heights are relative to the lowest centreline point. "
+    "Headings are degrees anticlockwise from the +x axis.")
 
 log = logging.getLogger(__name__)
+_clock = time.monotonic  # replaced in tests
+_memory: dict[tuple[int, str, str], tuple[float, dict]] = {}
+_memory_guard = threading.Lock()
 
 
 @dataclass(frozen=True)
@@ -66,6 +89,7 @@ class Circuit:
     corners: tuple[dict, ...]
     rotation_deg: float
     year: int | None  # the outline's own year, which can be older than the session's
+    name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -80,6 +104,7 @@ class TrackGeometry:
     rotation_deg: float
     corners_source: str  # "multiviewer" or "none"
     outline_year: int | None  # MultiViewer's outline year when its corners are used
+    circuit_name: str | None = None  # MultiViewer's name for the circuit
 
 
 def clean_laps(laps: list[dict], pits: list[dict]) -> list[SourceLap]:
@@ -198,8 +223,9 @@ def parse_circuit(payload: Any) -> Circuit | None:
                         "angle_deg": _float(corner.get("angle")) or 0.0})
     if not corners:
         return None
+    name = payload.get("circuitName")
     return Circuit(corners=tuple(corners), rotation_deg=_float(payload.get("rotation")) or 0.0,
-                   year=_int(payload.get("year")))
+                   year=_int(payload.get("year")), name=name if isinstance(name, str) and name else None)
 
 
 def build_geometry(session: openf1.OpenF1Session, client: openf1.OpenF1Client | None = None,
@@ -234,7 +260,144 @@ def build_geometry(session: openf1.OpenF1Session, client: openf1.OpenF1Client | 
         centreline=centreline, laps=tuple(lap for lap, _ in usable), z=z, elevation_source=elevation_source,
         curvature=curvatures, heading_deg=heading_deg(centreline.xy), corners=tuple(corners),
         rotation_deg=circuit.rotation_deg if circuit else 0.0, corners_source="multiviewer" if circuit else "none",
-        outline_year=circuit.year if circuit else None)
+        outline_year=circuit.year if circuit else None, circuit_name=circuit.name if circuit else None)
+
+
+# The route ---------------------------------------------------------------------------------------------------
+
+
+def cache_key(year: int, event: str, session: str | None) -> tuple[int, str, str]:
+    """(year, event slug, session code). Raises ``openf1.UnsupportedSelectionError`` for practice and unknown
+    session values, so a cache lookup rejects them exactly like session resolution does."""
+    slug = openf1.normalise_name(event).replace(" ", "-") or "event"
+    return int(year), slug, openf1.session_code(session)
+
+
+def cached_track(year: int, event: str, session: str | None) -> dict | None:
+    """A stored track for the selection (memory first, then disk), or ``None``. Contacts no upstream service."""
+    key = cache_key(year, event, session)
+    with _memory_guard:
+        entry = _memory.get(key)
+        if entry is not None and entry[0] > _clock():
+            return entry[1]
+    return _read_disk(key)
+
+
+def session_track(year: int, event: str, session: str | None, resolved: openf1.OpenF1Session,
+                  client: openf1.OpenF1Client | None = None,
+                  multiviewer: openf1.OpenF1Client | None = None) -> dict:
+    """Build the selection's track payload and cache it (disk only when final and with corners)."""
+    client = client or openf1.default_client()
+    key = cache_key(year, event, session)
+    geometry = build_geometry(resolved, client, multiviewer)
+    payload = track_payload(resolved, geometry)
+    final = client.is_final(resolved.date_end)
+    if not (final and geometry.corners_source == "multiviewer" and _write_disk(key, payload)):
+        ttl = CORNERLESS_TTL_SECONDS if final else openf1.MEMORY_TTL_SECONDS
+        now = _clock()
+        with _memory_guard:
+            for stale in [stale for stale, (expires, _) in _memory.items() if expires <= now]:
+                del _memory[stale]
+            _memory[key] = (now + ttl, payload)
+    return payload
+
+
+def track_payload(resolved: openf1.OpenF1Session, geometry: TrackGeometry) -> dict:
+    """The route's JSON body, apart from ``provider`` (and OpenF1's sentence in ``data_source``)."""
+    centreline = geometry.centreline
+    points = [{"x": round(float(x), 2), "y": round(float(y), 2), "z": round(float(z), 2),
+               "distance_m": round(float(distance), 2), "curvature": round(float(turning), 6)}
+              for (x, y), z, distance, turning in zip(centreline.xy, geometry.z, centreline.distance, geometry.curvature)]
+    corners = [{"number": corner.number, "letter": corner.letter, "x": round(corner.x, 2), "y": round(corner.y, 2),
+                "z": round(corner.z, 2), "distance_m": round(corner.distance_m, 2),
+                "angle_deg": round(corner.angle_deg, 2), "side": corner.side}
+               for corner in geometry.corners]
+    start = points[0]
+    return {
+        "year": resolved.year,
+        "event": resolved.meeting_name,
+        "session": resolved.session_name,
+        "circuit_name": resolved.circuit_short_name or geometry.circuit_name,
+        "coordinate_system": {"units": "m", "up": "z", "note": COORDINATE_NOTE},
+        "centreline": points,
+        "length_m": round(centreline.length, 2),
+        "width_m": WIDTH_M,
+        "width_source": "nominal",
+        "corners": corners,
+        "start_finish": {"x": start["x"], "y": start["y"], "z": start["z"],
+                         "heading_deg": round(geometry.heading_deg, 2)},
+        "rotation_deg": geometry.rotation_deg,
+        "elevation_source": geometry.elevation_source,
+        "corners_source": geometry.corners_source,
+        "source_laps": [{"driver_number": lap.driver_number, "lap_number": lap.lap_number,
+                         "lap_time_s": lap.lap_duration} for lap in geometry.laps],
+        "data_source": data_source(resolved, geometry),
+    }
+
+
+def data_source(resolved: openf1.OpenF1Session, geometry: TrackGeometry) -> str:
+    """Where the geometry comes from and what it is not (design D14); OpenF1's own sentence goes before it."""
+    laps = ", ".join(f"car {lap.driver_number} lap {lap.lap_number}" for lap in geometry.laps)
+    parts = [
+        f"Track geometry reconstructed from the position samples of the session's fastest clean laps ({laps}): "
+        "approximate, not surveyed.",
+        "The centreline is the timing feed's reference line, which every car position is matched to, not a "
+        "racing line.",
+        f"The {WIDTH_M:g} m width is nominal, not measured; kerbs, run-off areas and scenery are not in the data.",
+    ]
+    if geometry.elevation_source == "none":
+        parts.append("The position data carries no usable elevation, so the track is drawn flat.")
+    if geometry.corners_source == "multiviewer":
+        outline = (f" (from its {geometry.outline_year} outline)"
+                   if geometry.outline_year and geometry.outline_year != resolved.year else "")
+        parts.append(f"Corner numbers and map rotation from MultiViewer (api.multiviewer.app){outline}, an unofficial "
+                     "circuit outline service; corner positions are projected onto the centreline.")
+    else:
+        parts.append("This track has no corners or map rotation because the circuit outline service (MultiViewer, "
+                     "api.multiviewer.app) was unavailable or had no usable corners for this circuit.")
+    return " ".join(parts)
+
+
+def _cache_path(key: tuple[int, str, str]) -> Path:
+    year, slug, code = key
+    return CACHE_DIR / str(year) / slug / code / f"v{SCHEMA_VERSION}.json"
+
+
+def _read_disk(key: tuple[int, str, str]) -> dict | None:
+    """A missing, partly written, corrupt, foreign or cornerless file is a miss and never served."""
+    try:
+        with _cache_path(key).open("r", encoding="utf-8") as handle:
+            entry = json.load(handle)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(entry, dict) or entry.get("schema") != SCHEMA_VERSION or entry.get("key") != list(key):
+        return None
+    payload = entry.get("track")
+    if not isinstance(payload, dict) or not payload.get("centreline") or payload.get("corners_source") != "multiviewer":
+        return None
+    return payload
+
+
+def _write_disk(key: tuple[int, str, str], payload: dict) -> bool:
+    """Write to a temporary file in the same folder, then move it into place, so readers never see half."""
+    path = _cache_path(key)
+    temporary = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}.", suffix=".tmp")
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            json.dump({"schema": SCHEMA_VERSION, "key": list(key), "track": payload}, handle, separators=(",", ":"))
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+        return True
+    except OSError:
+        if temporary is not None:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+        return False  # caching is best effort; the caller keeps the track in memory instead
 
 
 def _label(session: openf1.OpenF1Session) -> str:
