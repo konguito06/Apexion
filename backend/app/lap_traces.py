@@ -23,7 +23,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import lap_samples, openf1, track
+from . import driving_events, lap_samples, openf1, track
 from .lap_catalogue import Catalogue, Lap, build_catalogue
 
 CACHE_SCHEMA = 1  # bump when a payload changes, so old files are ignored
@@ -135,6 +135,9 @@ def lap_trace(year: int, event: str, session: str | None, resolved: openf1.OpenF
         raise openf1.NotFoundError(f"OpenF1 has no usable position data for lap {number} of {lap.driver}: every "
                                    "sample in the lap was a glitch.")
     channels = lap_samples.channels(car)
+    car_interval = lap_samples.median_interval([sample["t_s"] for sample in car])
+    events = driving_events.lap_events(car, positions.t - t0, positions.distance, positions.xyz, line.corners,
+                                       line.length, car_interval)
     return {
         "year": resolved.year,
         "event": resolved.meeting_name,
@@ -147,10 +150,11 @@ def lap_trace(year: int, event: str, session: str | None, resolved: openf1.OpenF
         "position": position_samples(positions, t0),
         "car": car,
         "channels": channels,
-        "sample_interval_s": {"position": lap_samples.median_interval(positions.t),
-                              "car": lap_samples.median_interval([sample["t_s"] for sample in car])},
+        "events": events,
+        "detection_rules": dict(driving_events.DETECTION_RULES),
+        "sample_interval_s": {"position": lap_samples.median_interval(positions.t), "car": car_interval},
         "notes": lap_samples.notes(positions, channels),
-        "data_source": trace_data_source(lap),
+        "data_source": trace_data_source(lap, geometry),
     }
 
 
@@ -162,11 +166,18 @@ def position_samples(positions: lap_samples.Positions, t0: float) -> list[dict]:
                                                          positions.pit_lane)]
 
 
-def trace_data_source(lap: Lap) -> str:
-    return (f"Position and car samples of car {lap.driver_number} from /location and /car_data over the lap window "
-            "±2 s, as the source sent them: converted to metres, seconds and an on/off brake, not resampled or "
-            "smoothed. distance_m is measured along the session's reconstructed track centreline (see /track) by "
-            "projecting each position sample onto it; heights share the track's datum.")
+def trace_data_source(lap: Lap, geometry: dict) -> str:
+    parts = [
+        f"Position and car samples of car {lap.driver_number} from /location and /car_data over the lap window ±2 s, "
+        "as the source sent them: converted to metres, seconds and an on/off brake, not resampled or smoothed.",
+        "distance_m is measured along the session's reconstructed track centreline (see /track) by projecting each "
+        "position sample onto it; heights share the track's datum.",
+        "Braking and throttle events are detected on the server from the source car samples (see detection_rules).",
+    ]
+    if geometry.get("corners_source") != "multiviewer" or not geometry.get("corners"):
+        parts.append("The track has no corner numbers (the circuit outline service, MultiViewer, was unavailable or "
+                     "had none), so no event names a corner.")
+    return " ".join(parts)
 
 
 # Cache ---------------------------------------------------------------------------------------------------------

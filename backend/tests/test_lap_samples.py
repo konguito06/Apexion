@@ -7,7 +7,7 @@ from lap_synthetic import Shape, figure_eight, lap_on, oval, synthetic_session, 
 from openf1_fake import FakeOpenF1, offline_client, offline_multiviewer
 
 from app import lap_samples as ls
-from app import lap_traces, openf1, track
+from app import driving_events, lap_traces, openf1, track
 from app.track_geometry import LapSamples
 
 SPEED = 80.0  # m/s, 288 km/h
@@ -338,3 +338,9 @@ def test_a_trace_costs_two_requests_and_shares_the_track_builds_location_respons
     assert all(channel["available"] for channel in trace["channels"])
     assert trace["notes"][4] == "No position samples were dropped as glitches."
     assert "/location and /car_data" in trace["data_source"]
+    # Events (4.4): on source car samples, ordered by distance; the track has no corners (MultiViewer answered 404).
+    events = trace["events"]
+    assert events and [event["distance_m"] for event in events] == sorted(event["distance_m"] for event in events)
+    assert {event["t_s"] for event in events} <= {sample["t_s"] for sample in trace["car"]}
+    assert {event["corner"] for event in events} == {None} and "no event names a corner" in trace["data_source"]
+    assert trace["detection_rules"] == driving_events.DETECTION_RULES
