@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { carFinished, carTime, createPlaybackTime, formatPlaybackValue, longestLap, timelineEnd, timelineFor } from './playback';
+import { carFinished, carTime, convertValue, createPlaybackTime, distanceAtTime, formatPlaybackValue, longestLap, referenceTimeAt, timelineEnd, timelineFor, type Timeline } from './playback';
 import { traceFixture } from './fixtures';
 import type { PositionSample, SceneCar } from './types';
 
@@ -93,8 +93,11 @@ describe('timelineFor', () => {
     expect(timelineEnd(timeline, 'distance')).toBe(628.3);
   });
 
-  it('has no reference and no length of play before a lap has loaded', () => {
-    expect(timelineFor([car('A', null)], 628.3)).toEqual({ durationS: 0, lengthM: 628.3, reference: null });
+  it('has no reference and nothing to play in either mode before a lap has loaded', () => {
+    const timeline = timelineFor([car('A', null)], 628.3);
+    expect(timeline).toEqual({ durationS: 0, lengthM: 628.3, reference: null });
+    expect(timelineEnd(timeline, 'time')).toBe(0);
+    expect(timelineEnd(timeline, 'distance')).toBe(0);
   });
 });
 
@@ -104,5 +107,47 @@ describe('formatPlaybackValue', () => {
     expect(formatPlaybackValue('time', 92)).toBe('92.0 s');
     expect(formatPlaybackValue('distance', 1850.4)).toBe('1,850 m');
     expect(formatPlaybackValue('distance', Number.NaN)).toBe('—');
+  });
+});
+
+describe('distanceAtTime', () => {
+  const position = [sample(-2, -20), sample(0, 0), sample(10, 100), sample(20, 300)];
+
+  it('interpolates between samples and holds the end samples outside them, gaps included', () => {
+    expect(distanceAtTime(position, 5)).toBeCloseTo(50, 9);
+    expect(distanceAtTime(position, 15)).toBeCloseTo(200, 9);
+    expect(distanceAtTime(position, -5)).toBe(-20);
+    expect(distanceAtTime(position, 25)).toBe(300);
+    expect(Number.isNaN(distanceAtTime([], 5))).toBe(true);
+  });
+});
+
+describe('referenceTimeAt', () => {
+  it('inverts the distance, holding the first or last sample outside the lap', () => {
+    const position = [sample(0, 0), sample(10, 100), sample(20, 300)];
+    expect(referenceTimeAt(position, 200)).toBeCloseTo(15, 9);
+    expect(referenceTimeAt(position, -10)).toBe(0);
+    expect(referenceTimeAt(position, 400)).toBe(20);
+    expect(referenceTimeAt([], 10)).toBe(0);
+  });
+});
+
+describe('convertValue', () => {
+  const position = [sample(-2, -20), sample(0, 0), sample(10, 100), sample(20, 300), sample(30, 600), sample(32, 660)];
+  const timeline: Timeline = { durationS: 32, lengthM: 600, reference: { position, lapTimeS: 30 } };
+
+  it("turns a moment into the first car's distance and back, so the first car stays in place", () => {
+    expect(convertValue(15, 'time', 'distance', timeline)).toBeCloseTo(200, 9);
+    expect(convertValue(200, 'distance', 'time', timeline)).toBeCloseTo(15, 9);
+  });
+
+  it('keeps the value inside the other slider', () => {
+    expect(convertValue(31, 'time', 'distance', timeline)).toBe(600); // finished: waits at the line
+    expect(convertValue(0, 'time', 'distance', timeline)).toBe(0);
+    expect(convertValue(-1, 'distance', 'time', timeline)).toBe(0);
+  });
+
+  it('keeps the relative position without a loaded first lap', () => {
+    expect(convertValue(16, 'time', 'distance', { ...timeline, reference: null })).toBeCloseTo(300, 9);
   });
 });

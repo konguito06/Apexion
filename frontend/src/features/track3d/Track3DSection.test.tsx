@@ -112,7 +112,8 @@ describe('Track3DSection playback', () => {
     const controls = await screen.findByRole('group', { name: 'Playback' });
     await within(await screen.findByTestId('scene')).findByText('NOR · L17:ready');
     const play = within(controls).getByRole('button', { name: 'Play' });
-    expect(within(controls).getByRole('status', { name: 'Playback position' }).textContent).toBe(`0.0 s / ${traceFixture.lap_time_s!.toFixed(1)} s`);
+    expect(within(controls).getByRole('slider', { name: 'Playback time' }).getAttribute('aria-valuetext')).toBe('0.0 s');
+    expect(within(controls).getByText(`0.0 s / ${traceFixture.lap_time_s!.toFixed(1)} s`)).toBeTruthy();
     fireEvent.click(play);
     expect(within(controls).getByRole('button', { name: 'Pause' })).toBeTruthy();
     fireEvent.click(within(controls).getByRole('button', { name: 'Pause' }));
@@ -133,16 +134,17 @@ describe('Track3DSection playback', () => {
     renderSession();
     await within(await screen.findByTestId('scene')).findByText('NOR · L17:ready');
     const view = screen.getByRole('group', { name: /^3D view\. Keyboard:/ });
-    const position = screen.getByRole('status', { name: 'Playback position' });
+    const slider = screen.getByRole('slider', { name: 'Playback time' });
+    const position = () => slider.getAttribute('aria-valuetext');
     fireEvent.keyDown(view, { key: 'ArrowRight' });
     fireEvent.keyDown(view, { key: 'ArrowRight' });
-    expect(position.textContent).toMatch(/^2\.0 s/);
-    fireEvent.keyDown(view, { key: 'ArrowLeft' });
-    expect(position.textContent).toMatch(/^1\.0 s/);
+    expect(position()).toBe('2.0 s');
+    fireEvent.keyDown(slider, { key: 'ArrowLeft' });
+    expect(position()).toBe('1.0 s');
     fireEvent.keyDown(view, { key: 'End' });
-    expect(position.textContent).toMatch(/^88\.1 s/);
+    expect(position()).toBe('88.1 s');
     fireEvent.keyDown(view, { key: 'Home' });
-    expect(position.textContent).toMatch(/^0\.0 s/);
+    expect(position()).toBe('0.0 s');
     fireEvent.keyDown(view, { key: ']' });
     expect((screen.getByRole('combobox', { name: 'Playback speed' }) as HTMLSelectElement).value).toBe('2');
     fireEvent.keyDown(view, { key: ' ' });
@@ -152,8 +154,24 @@ describe('Track3DSection playback', () => {
     const picker = within(screen.getByRole('group', { name: 'Car 1: VER · L18' })).getAllByRole('combobox')[0];
     fireEvent.keyDown(picker, { key: 'ArrowRight' });
     fireEvent.keyDown(picker, { key: ' ' });
-    expect(position.textContent).toMatch(/^0\.0 s/);
+    expect(position()).toBe('0.0 s');
     expect(screen.getByRole('button', { name: 'Play' })).toBeTruthy();
+  });
+
+  it('switches the slider to distance, keeping the first car in place, and steps 50 m there', async () => {
+    stubReducedMotion(true);
+    stubSession();
+    renderSession();
+    await within(await screen.findByTestId('scene')).findByText('NOR · L17:ready');
+    const view = screen.getByRole('group', { name: /^3D view\. Keyboard:/ });
+    fireEvent.keyDown(view, { key: 'End' });
+    fireEvent.click(screen.getByRole('button', { name: 'Distance' }));
+    // The first car had finished: in distance mode it stays at the line, the end of the track.
+    const slider = screen.getByRole('slider', { name: 'Playback distance' });
+    expect(slider.getAttribute('aria-valuetext')).toBe(`${Math.round(trackFixture.length_m)} m`);
+    fireEvent.keyDown(view, { key: 'Home' });
+    fireEvent.keyDown(view, { key: 'ArrowRight' });
+    expect(slider.getAttribute('aria-valuetext')).toBe('50 m');
   });
 });
 

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createPlaybackClock, MAX_FRAME_S, PLAYBACK_SPEEDS, type FrameScheduler } from './clock';
 import { createPlaybackTime, type Timeline } from './playback';
+import type { PositionSample } from './types';
 
 /** A frame scheduler driven by hand: `frame(ms)` runs the pending callback with that timestamp. */
 function fakeFrames() {
@@ -157,5 +158,73 @@ describe('createPlaybackClock', () => {
     clock.dispose();
     expect(frames.pending).toBe(false);
     expect(clock.getStatus().playing).toBe(false);
+  });
+});
+
+const sample = (t_s: number, distance_m: number): PositionSample => ({ t_s, x: 0, y: 0, z: 0, distance_m, pit_lane: false });
+
+describe('createPlaybackClock in distance mode', () => {
+  // The first lap: 10 m/s for 10 s, then 20 m/s, then 30 m/s; a 600 m track, laps up to 32 s long.
+  const reference = [sample(-2, -20), sample(0, 0), sample(10, 100), sample(20, 300), sample(30, 600), sample(32, 660)];
+  const distanceTimeline: Timeline = { durationS: 32, lengthM: 600, reference: { position: reference, lapTimeS: 30 } };
+
+  function setupDistance(position = reference) {
+    const frames = fakeFrames();
+    const playback = createPlaybackTime();
+    const clock = createPlaybackClock(playback, frames.scheduler);
+    clock.setTimeline({ ...distanceTimeline, reference: { position, lapTimeS: 30 } });
+    return { frames, playback, clock };
+  }
+
+  it('advances at the pace of the first selected lap', () => {
+    const { frames, playback, clock } = setupDistance();
+    clock.setMode('distance');
+    expect(clock.getStatus()).toMatchObject({ mode: 'distance', end: 600 });
+    clock.play();
+    frames.run(0, 10_000, 50); // 10 s at 1×: the first lap covered 100 m
+    expect(playback.state.value).toBeCloseTo(100, 6);
+    frames.run(10_050, 15_000, 50); // 5 s more at 20 m/s
+    expect(playback.state.value).toBeCloseTo(200, 6);
+  });
+
+  it('keeps going through a moment where the first lap stands still', () => {
+    const { frames, playback, clock } = setupDistance([sample(0, 0), sample(10, 100), sample(15, 100), sample(25, 600)]);
+    clock.setMode('distance');
+    clock.seek(100);
+    clock.play();
+    frames.run(0, 5_000, 50); // standing still for 5 s
+    expect(playback.state.value).toBeCloseTo(100, 6);
+    frames.run(5_050, 7_000, 50); // then 50 m/s
+    expect(playback.state.value).toBeCloseTo(200, 6);
+  });
+
+  it('stops at the end of the track', () => {
+    const { frames, playback, clock } = setupDistance();
+    clock.setMode('distance');
+    clock.seek(590);
+    clock.setSpeed(4);
+    clock.play();
+    frames.run(0, 2_000, 50);
+    expect(playback.state.value).toBe(600);
+    expect(clock.getStatus().playing).toBe(false);
+  });
+
+  it('keeps the first car in place when switching modes', () => {
+    const { playback, clock } = setupDistance();
+    clock.seek(15);
+    clock.setMode('distance');
+    expect(playback.state).toEqual({ mode: 'distance', value: 200 });
+    clock.seek(450);
+    clock.setMode('time');
+    expect(playback.state.mode).toBe('time');
+    expect(playback.state.value).toBeCloseTo(25, 9);
+    expect(clock.getStatus()).toMatchObject({ mode: 'time', end: 32 });
+  });
+
+  it('puts a finished first car at the line when switching to distance', () => {
+    const { playback, clock } = setupDistance();
+    clock.seek(31.5); // the first lap ended at 30 s and waits at the line
+    clock.setMode('distance');
+    expect(playback.state.value).toBe(600);
   });
 });

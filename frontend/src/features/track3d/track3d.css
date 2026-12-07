@@ -50,5 +50,12 @@
 .track3d-control { display: flex; align-items: center; gap: 7px; color: var(--muted); font: 9px var(--mono); letter-spacing: .6px; text-transform: uppercase; }
 .track3d-control select { min-height: 32px; padding: 0 8px; border: 1px solid var(--border-strong); background: #0d0f13; color: #eee; font: 12px var(--display); text-transform: none; letter-spacing: 0; cursor: pointer; }
 .track3d-control option { background: #15181e; color: #eee; }
+.track3d-slider { display: flex; flex: 1 1 260px; align-items: center; gap: 10px; min-width: 200px; }
+.track3d-slider input { flex: 1; min-width: 0; height: 24px; accent-color: var(--red); cursor: pointer; }
+.track3d-slider input:disabled { cursor: default; opacity: .5; }
+.track3d-modes { display: flex; }
+.track3d-modes button { min-height: 32px; padding: 0 11px; border: 1px solid var(--border-strong); background: #111118; color: #c5c5ca; font: 700 11px var(--display); letter-spacing: .6px; cursor: pointer; }
+.track3d-modes button + button { border-left: 0; }
+.track3d-modes button.active { border-color: var(--white); background: var(--white); color: #15151e; }
 .track3d-readout { min-width: 120px; color: #e4e5e8; font: 11px var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .track3d-shortcuts { flex-basis: 100%; margin: 0; color: var(--muted); font: 9px var(--mono); letter-spacing: .3px; }
