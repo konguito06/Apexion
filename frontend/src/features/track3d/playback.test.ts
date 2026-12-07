@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { carTime, createPlaybackTime, longestLap } from './playback';
+import { carFinished, carTime, createPlaybackTime, formatPlaybackValue, longestLap, timelineEnd, timelineFor } from './playback';
 import { traceFixture } from './fixtures';
 import type { PositionSample, SceneCar } from './types';
 
@@ -44,6 +44,12 @@ describe('carTime', () => {
     expect(carTime({ mode: 'time', value: 8.25 }, position)).toBe(8.25);
   });
 
+  it('holds a finished car at its own lap time in time mode, so it waits at the line', () => {
+    expect(carTime({ mode: 'time', value: 19 }, position, 18.5)).toBe(18.5);
+    expect(carTime({ mode: 'time', value: 12 }, position, 18.5)).toBe(12);
+    expect(carTime({ mode: 'time', value: 30 }, position, null)).toBe(30);
+  });
+
   it('is the moment the car reached the distance in distance mode', () => {
     expect(carTime({ mode: 'distance', value: 750 }, position)).toBeCloseTo(15, 9);
     expect(Number.isNaN(carTime({ mode: 'distance', value: 2000 }, position))).toBe(true);
@@ -60,5 +66,43 @@ describe('longestLap', () => {
   it('falls back to the last position sample without a lap time, and to 0 with nothing loaded', () => {
     expect(longestLap([car('A', { ...traceFixture, lap_time_s: null })])).toBe(traceFixture.position.at(-1)!.t_s);
     expect(longestLap([car('A', null)])).toBe(0);
+  });
+});
+
+describe('carFinished', () => {
+  it('is true in time mode from the lap time on, and never in distance mode or without a lap time', () => {
+    expect(carFinished({ mode: 'time', value: 88.0 }, 88.1)).toBe(false);
+    expect(carFinished({ mode: 'time', value: 88.1 }, 88.1)).toBe(true);
+    expect(carFinished({ mode: 'time', value: 90.4 }, 88.1)).toBe(true);
+    expect(carFinished({ mode: 'distance', value: 9999 }, 88.1)).toBe(false);
+    expect(carFinished({ mode: 'time', value: 90 }, null)).toBe(false);
+  });
+});
+
+describe('timelineFor', () => {
+  const car = (key: string, trace: SceneCar['trace']): SceneCar => ({ key, ref: { driver: key, lap: 1 }, label: key, color: '#fff', trace });
+
+  it('runs to the longest lap in time mode and the track length in distance mode, anchored on the first loaded lap', () => {
+    const first = { ...traceFixture, lap_time_s: 88.1 };
+    const timeline = timelineFor([car('A', null), car('B', first), car('C', { ...traceFixture, lap_time_s: 90.4 })], 628.3);
+    expect(timeline.durationS).toBe(90.4);
+    expect(timeline.lengthM).toBe(628.3);
+    expect(timeline.reference?.position).toBe(first.position);
+    expect(timeline.reference?.lapTimeS).toBe(88.1);
+    expect(timelineEnd(timeline, 'time')).toBe(90.4);
+    expect(timelineEnd(timeline, 'distance')).toBe(628.3);
+  });
+
+  it('has no reference and no length of play before a lap has loaded', () => {
+    expect(timelineFor([car('A', null)], 628.3)).toEqual({ durationS: 0, lengthM: 628.3, reference: null });
+  });
+});
+
+describe('formatPlaybackValue', () => {
+  it('reads seconds to a tenth in time mode and whole metres with a thousands separator in distance mode', () => {
+    expect(formatPlaybackValue('time', 12.44)).toBe('12.4 s');
+    expect(formatPlaybackValue('time', 92)).toBe('92.0 s');
+    expect(formatPlaybackValue('distance', 1850.4)).toBe('1,850 m');
+    expect(formatPlaybackValue('distance', Number.NaN)).toBe('—');
   });
 });

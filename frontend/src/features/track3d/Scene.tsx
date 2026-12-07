@@ -6,15 +6,14 @@ import { CarStatusList, type CarStatus } from './CarStatusList';
 import { CornerLabels } from './CornerLabels';
 import { Kerbs } from './KerbMesh';
 import { circuitExtent, prepareCentreline, type Centreline, type CircuitExtent } from './geometry';
-import { longestLap, type PlaybackTime } from './playback';
+import type { PlaybackTime } from './playback';
 import { sceneRanges, type SceneRanges } from './ranges';
 import { textureUrl, useSurfaceTexture } from './sceneObjects';
 import { Surroundings } from './Surroundings';
 import { TrackSurface } from './TrackSurface';
 import type { SceneCar, TrackGeometry } from './types';
-import { usePreviewClock } from './usePreviewClock';
 
-/** `playback` is the moment the cars show; the section owns it so its controls can drive it (see playback.ts). */
+/** `playback` is the moment the cars show; the section owns it and its clock, so the controls drive it (see playback.ts). */
 export type SceneProps = { track: TrackGeometry; cars: SceneCar[]; playback: PlaybackTime };
 
 /** Sun shadows, passed down as a prop so the phone view and the frame-rate fallback (task 10.2) can turn them off. */
@@ -30,9 +29,6 @@ export default function Scene({ track, cars, playback }: SceneProps) {
   const extent = useMemo(() => circuitExtent(line), [line]);
   const ranges = useMemo(() => sceneRanges(extent), [extent]);
   const [statuses, setStatuses] = useState<CarStatus[]>([]);
-  // TEMPORARY until the playback controls (task 8.1): loop through the longest loaded lap so the cars move.
-  const previewDuration = useMemo(() => longestLap(cars), [cars]);
-  usePreviewClock(playback, previewDuration);
 
   return <>
     <Canvas className="track3d-canvas" frameloop="demand" shadows={SHADOWS} dpr={[1, 2]} camera={{ fov: 45, near: ranges.near, far: ranges.far }} aria-label={`3D view of ${track.circuit_name}`}>

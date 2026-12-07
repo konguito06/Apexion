@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
-import { Group, Sprite, SpriteMaterial } from 'three';
+import { Group, Sprite, SpriteMaterial, type CanvasTexture } from 'three';
 import type { CarStatus } from './CarStatusList';
 import { emptySample, sampleCentreline, type Centreline } from './geometry';
-import { carTime, type PlaybackTime } from './playback';
+import { formatTime } from '../../time';
+import { carFinished, carTime, type PlaybackTime } from './playback';
 import {
   channelsAt, emptyChannels, emptyPlacement, headingFromTangent, labelRows, markOverlaps, pitchFromSlope, placeAtTime,
   type CarVisibility, type ChannelValues, type Placement,
@@ -33,6 +34,9 @@ type CarRig = {
   wheelAngle: number;
   overlapped: boolean;
   labelRow: number;
+  /** In time mode, past its own lap time: the car waits at the line and its label adds the lap time. */
+  finished: boolean;
+  setFinished(finished: boolean): void;
   dispose(): void;
 };
 
@@ -69,7 +73,7 @@ export function Cars({ cars, line, playback, shadows, onStatus }: CarsProps) {
   }, [invalidate]);
 
   // Scratch space for the frame loop, plus the status last reported, so a report only goes out on a change.
-  const frame = useRef({ sample: emptySample(), placements: [] as Placement[], overlaps: [] as boolean[], rows: [] as number[], reported: [] as CarVisibility[], dirty: true });
+  const frame = useRef({ sample: emptySample(), placements: [] as Placement[], overlaps: [] as boolean[], rows: [] as number[], reported: [] as CarVisibility[], reportedFinished: [] as boolean[], dirty: true });
   const report = useRef(onStatus);
   useLayoutEffect(() => { report.current = onStatus; }, [onStatus]);
   useEffect(() => { frame.current.dirty = true; invalidate(); }, [drawn, invalidate]);
@@ -77,13 +81,15 @@ export function Cars({ cars, line, playback, shadows, onStatus }: CarsProps) {
 
   useFrame(() => {
     const scratch = frame.current;
-    const { sample, placements, overlaps, rows, reported } = scratch;
+    const { sample, placements, overlaps, rows, reported, reportedFinished } = scratch;
     placements.length = drawn.length;
     for (let i = 0; i < drawn.length; i += 1) {
       const rig = rigs.current.get(drawn[i].key);
       if (!rig) { placements[i] = NOT_REGISTERED; continue; }
-      const position = drawn[i].trace.position;
-      rig.time = carTime(playback.state, position);
+      const { position, lap_time_s: lapTime } = drawn[i].trace;
+      rig.time = carTime(playback.state, position, lapTime);
+      const finished = carFinished(playback.state, lapTime);
+      if (finished !== rig.finished) rig.setFinished(finished);
       placements[i] = placeAtTime(position, rig.time, rig.placement);
     }
     markOverlaps(placements, line.length, overlaps);
@@ -93,7 +99,7 @@ export function Cars({ cars, line, playback, shadows, onStatus }: CarsProps) {
     for (let i = 0; i < drawn.length; i += 1) {
       const rig = rigs.current.get(drawn[i].key);
       const visibility = placements[i].visibility;
-      if (reported[i] !== visibility) changed = true;
+      if (reported[i] !== visibility || reportedFinished[i] !== (rig?.finished ?? false)) changed = true;
       if (!rig) continue;
       const shown = visibility === 'shown';
       rig.root.visible = shown;
@@ -112,21 +118,25 @@ export function Cars({ cars, line, playback, shadows, onStatus }: CarsProps) {
     if (changed) {
       scratch.dirty = false;
       reported.length = drawn.length;
-      for (let i = 0; i < drawn.length; i += 1) reported[i] = placements[i].visibility;
-      report.current(drawn.map((car, i) => ({ key: car.key, label: car.label, color: car.color, visibility: placements[i].visibility })));
+      reportedFinished.length = drawn.length;
+      for (let i = 0; i < drawn.length; i += 1) { reported[i] = placements[i].visibility; reportedFinished[i] = rigs.current.get(drawn[i].key)?.finished ?? false; }
+      report.current(drawn.map((car, i) => ({
+        key: car.key, label: car.label, color: car.color, visibility: placements[i].visibility,
+        finishedLapS: reportedFinished[i] ? car.trace.lap_time_s : null,
+      })));
     }
   });
 
   return <group name="cars">
-    {drawn.map(car => <Car key={car.key} carKey={car.key} color={car.color} label={car.label} parts={parts} shadows={shadows} register={register}/>)}
+    {drawn.map(car => <Car key={car.key} carKey={car.key} color={car.color} label={car.label} lapTimeS={car.trace.lap_time_s} parts={parts} shadows={shadows} register={register}/>)}
   </group>;
 }
 
-type CarProps = { carKey: string; color: string; label: string; parts: StandInParts; shadows: boolean; register: (key: string, rig: CarRig | null) => void };
+type CarProps = { carKey: string; color: string; label: string; lapTimeS: number | null; parts: StandInParts; shadows: boolean; register: (key: string, rig: CarRig | null) => void };
 
 /** One car: builds its objects once per colour and label, and hands them to the shared frame loop. */
-function Car({ carKey, color, label, parts, shadows, register }: CarProps) {
-  const rig = useMemo(() => createRig(buildStandInCar(parts, color, shadows), label, color), [parts, color, label, shadows]);
+function Car({ carKey, color, label, lapTimeS, parts, shadows, register }: CarProps) {
+  const rig = useMemo(() => createRig(buildStandInCar(parts, color, shadows), label, color, lapTimeS), [parts, color, label, lapTimeS, shadows]);
   useEffect(() => () => rig.dispose(), [rig]);
   useLayoutEffect(() => {
     register(carKey, rig);
@@ -135,25 +145,40 @@ function Car({ carKey, color, label, parts, shadows, register }: CarProps) {
   return <primitive object={rig.root}/>;
 }
 
-/** A car body under a root the frame loop moves, with its driver and lap label above it. Hidden until first placed. */
-function createRig(body: CarBody, text: string, color: string): CarRig {
+/**
+ * A car body under a root the frame loop moves, with its driver and lap label above it. Hidden until first placed.
+ * The label has a second texture with the lap time, shown once the car has finished (built up front: swapping a
+ * texture is cheap, drawing one mid-playback is not).
+ */
+function createRig(body: CarBody, text: string, color: string, lapTimeS: number | null): CarRig {
   const root = new Group();
   root.name = `car ${text}`;
   // Yaw about the vertical, then pitch about the car's own lateral axis.
   root.rotation.order = 'YZX';
   root.visible = false;
   root.add(body.object);
-  const { texture, aspect } = labelTexture(text, color);
-  const material = new SpriteMaterial({ map: texture, sizeAttenuation: false, transparent: true, depthWrite: false, fog: false });
+  const running = labelTexture(text, color);
+  const finished = lapTimeS === null ? null : labelTexture(`${text} · ${formatTime(lapTimeS)}`, color);
+  const material = new SpriteMaterial({ map: running.texture, sizeAttenuation: false, transparent: true, depthWrite: false, fog: false });
   const label = new Sprite(material);
   label.name = 'car-label';
-  label.scale.set(LABEL_SCREEN_HEIGHT * aspect, LABEL_SCREEN_HEIGHT, 1);
+  const showLabel = ({ texture, aspect }: { texture: CanvasTexture; aspect: number }) => {
+    material.map = texture;
+    label.scale.set(LABEL_SCREEN_HEIGHT * aspect, LABEL_SCREEN_HEIGHT, 1);
+  };
+  showLabel(running);
   label.center.set(0.5, 0);
   label.position.set(0, LABEL_HEIGHT_M, 0);
   label.renderOrder = 11;
   root.add(label);
-  return {
+  const rig: CarRig = {
     root, body, label, time: Number.NaN, lastTime: Number.NaN, placement: emptyPlacement(), channels: emptyChannels(), wheelAngle: 0, overlapped: false, labelRow: 0,
-    dispose() { body.dispose(); material.dispose(); texture.dispose(); },
+    finished: false,
+    setFinished(value) {
+      rig.finished = value;
+      showLabel(value && finished ? finished : running);
+    },
+    dispose() { body.dispose(); material.dispose(); running.texture.dispose(); finished?.texture.dispose(); },
   };
+  return rig;
 }

@@ -101,6 +101,62 @@ describe('Track3DSection selection states', () => {
   });
 });
 
+/** jsdom has no matchMedia; this one answers the reduced-motion query, so tests choose whether playback starts by itself. */
+const stubReducedMotion = (reduce: boolean) => vi.stubGlobal('matchMedia', (query: string) => ({ matches: reduce && query.includes('prefers-reduced-motion'), media: query }));
+
+describe('Track3DSection playback', () => {
+  it('starts paused when the user prefers reduced motion, then plays and pauses from the control bar', async () => {
+    stubReducedMotion(true);
+    stubSession();
+    renderSession();
+    const controls = await screen.findByRole('group', { name: 'Playback' });
+    await within(await screen.findByTestId('scene')).findByText('NOR · L17:ready');
+    const play = within(controls).getByRole('button', { name: 'Play' });
+    expect(within(controls).getByRole('status', { name: 'Playback position' }).textContent).toBe(`0.0 s / ${traceFixture.lap_time_s!.toFixed(1)} s`);
+    fireEvent.click(play);
+    expect(within(controls).getByRole('button', { name: 'Pause' })).toBeTruthy();
+    fireEvent.click(within(controls).getByRole('button', { name: 'Pause' }));
+    expect(within(controls).getByRole('button', { name: 'Play' })).toBeTruthy();
+  });
+
+  it('starts by itself otherwise', async () => {
+    stubReducedMotion(false);
+    stubSession();
+    renderSession();
+    const controls = await screen.findByRole('group', { name: 'Playback' });
+    expect(await within(controls).findByRole('button', { name: 'Pause' })).toBeTruthy();
+  });
+
+  it('answers the keyboard shortcuts in the 3D view and its controls, but not in the lap picker', async () => {
+    stubReducedMotion(true);
+    stubSession();
+    renderSession();
+    await within(await screen.findByTestId('scene')).findByText('NOR · L17:ready');
+    const view = screen.getByRole('group', { name: /^3D view\. Keyboard:/ });
+    const position = screen.getByRole('status', { name: 'Playback position' });
+    fireEvent.keyDown(view, { key: 'ArrowRight' });
+    fireEvent.keyDown(view, { key: 'ArrowRight' });
+    expect(position.textContent).toMatch(/^2\.0 s/);
+    fireEvent.keyDown(view, { key: 'ArrowLeft' });
+    expect(position.textContent).toMatch(/^1\.0 s/);
+    fireEvent.keyDown(view, { key: 'End' });
+    expect(position.textContent).toMatch(/^88\.1 s/);
+    fireEvent.keyDown(view, { key: 'Home' });
+    expect(position.textContent).toMatch(/^0\.0 s/);
+    fireEvent.keyDown(view, { key: ']' });
+    expect((screen.getByRole('combobox', { name: 'Playback speed' }) as HTMLSelectElement).value).toBe('2');
+    fireEvent.keyDown(view, { key: ' ' });
+    expect(screen.getByRole('button', { name: 'Pause' })).toBeTruthy();
+    fireEvent.keyDown(view, { key: ' ' });
+    // Keys pressed in the lap picker keep their own meaning.
+    const picker = within(screen.getByRole('group', { name: 'Car 1: VER · L18' })).getAllByRole('combobox')[0];
+    fireEvent.keyDown(picker, { key: 'ArrowRight' });
+    fireEvent.keyDown(picker, { key: ' ' });
+    expect(position.textContent).toMatch(/^0\.0 s/);
+    expect(screen.getByRole('button', { name: 'Play' })).toBeTruthy();
+  });
+});
+
 describe('Track3DSection loading and error states', () => {
   it('says what it is loading', async () => {
     stubSession(() => new Promise<Response>(() => {}));
