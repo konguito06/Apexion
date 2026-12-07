@@ -38,7 +38,7 @@
   - labels: fastest, personal best, pit out/in, standing start, safety car / VSC / red flag (through `race_control._classify`), deleted and incomplete.
 
   Pytest with fixture JSON for a race with a safety car and a qualifying session with a deleted lap.
-- [ ] 4.2 Add `GET /api/sessions/{year}/{event}/lap-traces`. API tests for 200, 422 (2022, practice), 404 and 503.
+- [x] 4.2 Add `GET /api/sessions/{year}/{event}/lap-traces`. API tests for 200, 422 (2022, practice), 404 and 503.
 - [ ] 4.3 Build one lap's trace:
   - samples for the lap window ±2 s, unit conversion and lap-relative `t_s`;
   - distance by windowed projection, negative before the line and never decreasing;

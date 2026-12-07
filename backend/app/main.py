@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from . import data, evaluation, f1_account, openf1, race_control, track
+from . import data, evaluation, f1_account, lap_traces, openf1, race_control, track
 from .simulation import DEFAULT_BASELINE_PACE_SECONDS, DEFAULT_DEGRADATION_SECONDS_PER_LAP, DEFAULT_PIT_LOSS_SECONDS, Strategy, optimise_with_metadata, simulate
 
 app = FastAPI(title="Apexion API", version="0.1.0", description="Historical F1 data and transparent strategy simulation")
@@ -283,6 +283,42 @@ class TrackResponse(BaseModel):
     data_source: str
 
 
+class LapCatalogueDriver(BaseModel):
+    number: int
+    code: str
+    name: str | None
+    team: str | None
+    team_color: str | None
+
+
+class LapCatalogueLap(BaseModel):
+    driver: str
+    lap: int
+    lap_time_s: float | None
+    sector_times_s: list[float | None]
+    qualifying_phase: int | None
+    labels: list[str]
+
+
+class LapRef(BaseModel):
+    driver: str
+    lap: int
+
+
+class LapCatalogueResponse(BaseModel):
+    """The laps of a session to choose from. ``labels`` hold any of fastest, personal_best, pit_out, pit_in,
+    standing_start, safety_car, vsc, red_flag, deleted and incomplete; ``fastest`` names the fastest valid lap."""
+
+    year: int
+    event: str
+    session: str
+    drivers: list[LapCatalogueDriver]
+    laps: list[LapCatalogueLap]
+    fastest: LapRef | None
+    provider: str
+    data_source: str
+
+
 def _source_error(feature: str, exc: Exception) -> str:
     if "not been loaded yet" in str(exc).lower() or "datanotloaded" in type(exc).__name__.lower():
         return f"FastF1 could not load {feature}. Check upstream availability; the current F1 timing feed may require F1_USERNAME and F1_PASSWORD."
@@ -452,6 +488,13 @@ def get_track(year: int, event: str, session: str = "R"):
     return openf1_response(year, event, session,
                            lambda resolved: track.session_track(year, event, session, resolved),
                            cached=lambda: track.cached_track(year, event, session))
+
+
+@app.get("/api/sessions/{year}/{event}/lap-traces", response_model=LapCatalogueResponse)
+def get_lap_catalogue(year: int, event: str, session: str = "R"):
+    return openf1_response(year, event, session,
+                           lambda resolved: lap_traces.session_catalogue_payload(year, event, session, resolved),
+                           cached=lambda: lap_traces.cached_catalogue(year, event, session))
 
 
 @app.post("/api/simulations", response_model=SimulationResponse)
