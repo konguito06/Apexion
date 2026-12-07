@@ -8,6 +8,10 @@ Caching: responses for a session that ended more than 24 hours ago are written t
 ``backend/.cache/openf1/<session_key>/<sha1(url)>.json`` (temporary file, then ``os.replace``) and served from there,
 also after a restart. Everything else is kept in memory for 60 seconds and never written to disk.
 
+Session resolution maps the app's ``year``, ``event`` (schedule name) and ``session`` to one OpenF1 session using
+the year's ``/meetings`` and ``/sessions`` lists: past years are cached on disk, the current year in memory for
+10 minutes.
+
 Returned JSON is shared between callers: treat it as read-only.
 """
 from __future__ import annotations
@@ -18,14 +22,16 @@ import http.client
 import json
 import os
 import random
+import re
 import tempfile
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, NamedTuple, Protocol
 from urllib.parse import quote
@@ -41,6 +47,26 @@ TIMEOUT_SECONDS = 30.0
 DEFAULT_CACHE_DIR = Path(__file__).resolve().parents[1] / ".cache" / "openf1"
 MEMORY_TTL_SECONDS = 60.0
 FINISHED_AFTER = timedelta(hours=24)  # a session's data is final this long after it ended
+YEAR_LIST_TTL_SECONDS = 600.0  # the current season's lists gain sessions as the year goes on
+FIRST_SEASON = 2023
+EVENT_DATE_TOLERANCE = timedelta(days=3)
+
+PROVIDER = "OpenF1"
+DATA_SOURCE = "OpenF1 (api.openf1.org): unofficial public F1 timing data"
+
+# App session values → the OpenF1 session names that can hold them. OpenF1 has called the sprint's own
+# qualifying both "Sprint Shootout" and "Sprint Qualifying", so either app name accepts either.
+SESSION_CODES = {"Q": "Qualifying", "SQ": "Sprint Qualifying", "S": "Sprint", "R": "Race"}
+_SESSION_ALIASES = {
+    "q": "Q", "qualifying": "Q",
+    "sq": "SQ", "ss": "SQ", "sprint qualifying": "SQ", "sprint shootout": "SQ",
+    "s": "S", "sprint": "S",
+    "r": "R", "race": "R",
+}
+_OPENF1_SESSION_NAMES = {
+    "Q": ("qualifying",), "SQ": ("sprint qualifying", "sprint shootout"), "S": ("sprint",), "R": ("race",),
+}
+_PRACTICE = re.compile(r"^(free )?(practice|fp|p)( ?\d)?$")
 
 # Filter operators OpenF1 accepts after a field name, e.g. ("date>=", "2024-05-26T13:00:00+00:00").
 _OPERATORS = (">=", "<=", ">", "<")
@@ -61,6 +87,38 @@ class SessionRef(Protocol):
 
 
 _MISS = object()
+
+
+class SelectionError(Exception):
+    """The app's selection cannot be served from OpenF1. ``status_code`` is the HTTP status routes should use."""
+
+    status_code = 422
+
+
+class UnsupportedSelectionError(SelectionError):
+    status_code = 422
+
+
+class NotFoundError(SelectionError):
+    status_code = 404
+
+
+@dataclass(frozen=True)
+class OpenF1Session:
+    """One resolved OpenF1 session. ``session_name`` is OpenF1's own name (e.g. "Sprint Shootout")."""
+
+    session_key: int
+    meeting_key: int
+    year: int
+    session_name: str
+    session_type: str | None
+    meeting_name: str
+    location: str | None
+    country_name: str | None
+    circuit_key: int | None
+    circuit_short_name: str | None
+    date_start: datetime | None
+    date_end: datetime | None
 
 
 class Response(NamedTuple):
@@ -158,7 +216,8 @@ class OpenF1Client:
                  clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
                  now: Callable[[], datetime] | None = None, jitter: Callable[[], float] | None = None,
                  rate: float = REQUESTS_PER_SECOND, max_retries: int = MAX_RETRIES,
-                 timeout: float = TIMEOUT_SECONDS, cache_dir: Path | str = DEFAULT_CACHE_DIR):
+                 timeout: float = TIMEOUT_SECONDS, cache_dir: Path | str = DEFAULT_CACHE_DIR,
+                 schedule: Callable[[int], list[dict]] | None = None):
         self.base_url = base_url
         self._transport = transport or urllib_transport
         self._clock = clock
@@ -173,6 +232,7 @@ class OpenF1Client:
         self.cache_dir = Path(cache_dir)
         self._memory: dict[str, tuple[float, Any]] = {}
         self._memory_guard = threading.Lock()
+        self._schedule = schedule or _app_schedule
 
     @property
     def headers(self) -> dict[str, str]:
@@ -212,6 +272,74 @@ class OpenF1Client:
     def is_final(self, date_end: datetime | None) -> bool:
         """True once a session ended more than 24 hours ago; a session without an end time never is."""
         return date_end is not None and self._now() - _aware(date_end) > FINISHED_AFTER
+
+    # Session resolution --------------------------------------------------------------------------------
+
+    def meetings(self, year: int) -> list[dict]:
+        return self._year_list("meetings", year)
+
+    def sessions(self, year: int) -> list[dict]:
+        return self._year_list("sessions", year)
+
+    def _year_list(self, endpoint: str, year: int) -> list[dict]:
+        past = int(year) < self._now().year
+        rows = self.get(endpoint, {"year": int(year)}, disk_dir=f"year-{int(year)}" if past else None,
+                        memory_ttl=YEAR_LIST_TTL_SECONDS)
+        if not isinstance(rows, list):
+            raise OpenF1Error(f"OpenF1 returned an unexpected {endpoint} list for {year}.")
+        return [row for row in rows if isinstance(row, dict)]
+
+    def resolve(self, year: int, event: str, session: str | None = "R") -> OpenF1Session:
+        """Map the app's selection to exactly one OpenF1 session.
+
+        Raises ``UnsupportedSelectionError`` (422) for seasons before 2023, practice and unknown session values,
+        ``NotFoundError`` (404) for an unknown event or a session the weekend did not hold, and ``OpenF1Error``
+        when OpenF1 cannot be reached.
+        """
+        year = int(year)
+        if year < FIRST_SEASON:
+            raise UnsupportedSelectionError(
+                f"OpenF1 data covers {FIRST_SEASON} onwards; the {year} season is not available here.")
+        code = session_code(session)
+        meeting = self._match_meeting(year, event, self.meetings(year))
+        label = f"{meeting.get('meeting_name') or event} {year}"
+        names = _OPENF1_SESSION_NAMES[code]
+        candidates = [row for row in self.sessions(year)
+                      if row.get("meeting_key") == meeting.get("meeting_key")
+                      and normalise_name(row.get("session_name")) in names]
+        held = sorted((row for row in candidates if not row.get("is_cancelled")),
+                      key=lambda row: str(row.get("date_start") or ""))
+        if not held:
+            if meeting.get("is_cancelled"):
+                raise NotFoundError(f"The {label} was cancelled, so OpenF1 has no data for it.")
+            if candidates:
+                raise NotFoundError(f"The {label} {SESSION_CODES[code]} was cancelled, so OpenF1 has no data for it.")
+            raise NotFoundError(f"The {label} did not hold a {SESSION_CODES[code]} session.")
+        return _session_from_row(held[0], meeting, year)
+
+    def _match_meeting(self, year: int, event: str, meetings: list[dict]) -> dict:
+        key = normalise_name(event)
+        entry: list[dict | None] = []
+
+        def schedule_entry() -> dict | None:
+            if not entry:  # looked up at most once, and only when the name alone is not enough
+                entry.append(next((row for row in self._schedule(year)
+                                   if normalise_name(row.get("name")) == key), None))
+            return entry[0]
+
+        named = [row for row in meetings if key and normalise_name(row.get("meeting_name")) == key]
+        if named:
+            return _pick_meeting(named, schedule_entry)
+        found = schedule_entry()
+        event_date = _schedule_date(found)
+        location = normalise_name((found or {}).get("location"))
+        if location and event_date:
+            nearby = [row for row in meetings
+                      if location in {normalise_name(row.get("location")), normalise_name(row.get("circuit_short_name"))}
+                      and _within_weekend(row, event_date)]
+            if nearby:
+                return _pick_meeting(nearby, schedule_entry)
+        raise NotFoundError(f"No OpenF1 meeting in {year} matches the event '{event}'.")
 
     # Cache ---------------------------------------------------------------------------------------------
 
@@ -347,6 +475,101 @@ class OpenF1Client:
             raise OpenF1Error(f"OpenF1 returned a response that is not valid JSON ({exc}).") from exc
 
 
+def normalise_name(value: Any) -> str:
+    """Lower case, accents stripped (NFKD), punctuation turned into spaces, spaces collapsed."""
+    text = unicodedata.normalize("NFKD", str(value or ""))
+    text = "".join(char for char in text if not unicodedata.combining(char)).lower()
+    return " ".join(re.sub(r"[\W_]+", " ", text).split())
+
+
+def session_code(session: str | None) -> str:
+    """The app's session value as Q, SQ, S or R. Practice and unknown values raise ``UnsupportedSelectionError``."""
+    key = normalise_name(session if session is not None else "R") or "r"
+    if key in _SESSION_ALIASES:
+        return _SESSION_ALIASES[key]
+    if _PRACTICE.match(key):
+        raise UnsupportedSelectionError(
+            "Practice sessions are not supported yet; choose qualifying, sprint qualifying, sprint or race.")
+    raise UnsupportedSelectionError(
+        f"Unknown session '{session}'; choose Qualifying, Sprint Qualifying (or Sprint Shootout), Sprint or Race "
+        "(Q, SQ, SS, S or R).")
+
+
+def parse_time(value: Any) -> datetime | None:
+    """OpenF1's ISO 8601 timestamps as aware UTC datetimes; ``None`` when missing or unreadable."""
+    if not value:
+        return None
+    try:
+        return _aware(datetime.fromisoformat(str(value).replace("Z", "+00:00")))
+    except ValueError:
+        return None
+
+
+def _schedule_date(entry: dict | None) -> date | None:
+    try:
+        return date.fromisoformat(str(entry["date"])[:10]) if entry and entry.get("date") else None
+    except ValueError:
+        return None
+
+
+def _within_weekend(meeting: dict, event_date: date) -> bool:
+    start, end = parse_time(meeting.get("date_start")), parse_time(meeting.get("date_end"))
+    if start is None:
+        return False
+    end = end or start
+    return start.date() - EVENT_DATE_TOLERANCE <= event_date <= end.date() + EVENT_DATE_TOLERANCE
+
+
+def _pick_meeting(candidates: list[dict], schedule_entry: Callable[[], dict | None]) -> dict:
+    """Prefer meetings that were held; when several remain (e.g. a relocated event), use the schedule date."""
+    remaining = [row for row in candidates if not row.get("is_cancelled")] or candidates
+    if len(remaining) > 1:
+        event_date = _schedule_date(schedule_entry())
+        nearby = [row for row in remaining if event_date and _within_weekend(row, event_date)]
+        remaining = nearby or remaining
+    return min(remaining, key=lambda row: str(row.get("date_start") or ""))
+
+
+def _optional_int(value: Any) -> int | None:
+    try:
+        return None if value is None else int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _session_from_row(row: dict, meeting: dict, year: int) -> OpenF1Session:
+    try:
+        session_key, meeting_key = int(row["session_key"]), int(row["meeting_key"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise OpenF1Error(f"OpenF1 returned a session without a usable key ({exc}).") from exc
+    return OpenF1Session(
+        session_key=session_key, meeting_key=meeting_key,
+        year=year,
+        session_name=str(row.get("session_name")),
+        session_type=row.get("session_type"),
+        meeting_name=str(meeting.get("meeting_name") or ""),
+        location=row.get("location") or meeting.get("location"),
+        country_name=row.get("country_name") or meeting.get("country_name"),
+        circuit_key=_optional_int(row.get("circuit_key", meeting.get("circuit_key"))),
+        circuit_short_name=row.get("circuit_short_name") or meeting.get("circuit_short_name"),
+        date_start=parse_time(row.get("date_start")),
+        date_end=parse_time(row.get("date_end")),
+    )
+
+
+def _app_schedule(year: int) -> list[dict]:
+    """The app's own event list (name, location, date), used only when an event name matches no meeting.
+
+    It comes from FastF1's schedule; if that is unavailable, resolution simply has no location/date fallback.
+    """
+    try:
+        from . import data
+
+        return data.events(year)
+    except Exception:
+        return []
+
+
 def _aware(value: datetime) -> datetime:
     return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
 
@@ -382,3 +605,7 @@ def set_default_client(client: OpenF1Client | None) -> OpenF1Client | None:
     with _default_guard:
         previous, _default = _default, client
         return previous
+
+
+def resolve_session(year: int, event: str, session: str | None = "R") -> OpenF1Session:
+    return default_client().resolve(year, event, session)

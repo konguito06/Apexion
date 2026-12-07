@@ -4,6 +4,7 @@ import json
 import threading
 import urllib.error
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -345,3 +346,168 @@ def test_failed_disk_write_leaves_no_partial_file_and_still_returns_data(tmp_pat
     assert client.session_get(session_ref(), "laps") == [{"lap_number": 1}]  # from memory instead
     assert len(transport.calls) == 1
     assert [p for p in tmp_path.rglob("*") if p.is_file()] == []
+
+
+# 2.3 Session resolution ----------------------------------------------------------------------------------
+
+FIXTURES = Path(__file__).parent / "fixtures" / "openf1"
+
+
+def fixture_transport():
+    """Serves the recorded /meetings and /sessions year lists (trimmed to a few meetings)."""
+
+    def respond(url):
+        endpoint, query = url.removeprefix(openf1.BASE_URL + "/").split("?")
+        path = FIXTURES / f"{endpoint}_{dict(part.split('=') for part in query.split('&'))['year']}.json"
+        return ok(json.loads(path.read_text())) if path.exists() else status(404, {"detail": "No results found."})
+
+    return FakeTransport(respond)
+
+
+def resolver(tmp_path, schedule=None, transport=None):
+    transport = transport or fixture_transport()
+    return make_client(transport, cache_dir=tmp_path, now=lambda: NOW, schedule=schedule or (lambda year: [])), transport
+
+
+def test_2026_race_resolves(tmp_path):
+    client, _ = resolver(tmp_path)
+
+    session = client.resolve(2026, "Las Vegas Grand Prix", "Race")
+
+    assert session.session_key == 11420 and session.meeting_key == 1300
+    assert session.session_name == "Race" and session.circuit_key == 152
+    assert session.date_end == datetime(2026, 11, 22, 6, 0, tzinfo=timezone.utc)
+
+
+@pytest.mark.parametrize("requested", ["Sprint Qualifying", "Sprint Shootout", "SQ", "SS", "sprint shootout"])
+def test_2023_sprint_shootout_resolves(tmp_path, requested):
+    client, _ = resolver(tmp_path)
+    session = client.resolve(2023, "Austrian Grand Prix", requested)
+    assert session.session_key == 9282
+
+
+def test_sprint_qualifying_matches_a_session_openf1_calls_sprint_shootout(tmp_path):
+    rows = json.loads((FIXTURES / "sessions_2023.json").read_text())
+    renamed = [{**row, "session_name": "Sprint Shootout"} if row["session_name"] == "Sprint Qualifying" else row for row in rows]
+    meetings = json.loads((FIXTURES / "meetings_2023.json").read_text())
+    transport = FakeTransport(lambda url: ok(meetings if "/meetings?" in url else renamed))
+    client, _ = resolver(tmp_path, transport=transport)
+
+    session = client.resolve(2023, "Belgian Grand Prix", "Sprint Qualifying")
+
+    assert session.session_key == 9286 and session.session_name == "Sprint Shootout"
+
+
+@pytest.mark.parametrize("requested, key", [(None, 9094), ("R", 9094), ("race", 9094), ("Q", 9090), ("Qualifying", 9090)])
+def test_session_codes_and_names_resolve_with_race_as_default(tmp_path, requested, key):
+    client, _ = resolver(tmp_path)
+    assert client.resolve(2023, "Monaco Grand Prix", requested).session_key == key
+
+
+def test_sprint_resolves_by_name_although_openf1_types_it_as_a_race(tmp_path):
+    client, _ = resolver(tmp_path)
+    session = client.resolve(2023, "Belgian Grand Prix", "S")
+    assert session.session_key == 9140 and session.session_type == "Race"
+
+
+@pytest.mark.parametrize("event", ["Sao Paulo Grand Prix", "são paulo grand prix", "São-Paulo Grand Prix!", "  SÃO PAULO   GRAND PRIX "])
+def test_event_names_ignore_case_accents_and_punctuation(tmp_path, event):
+    client, _ = resolver(tmp_path)
+    assert client.resolve(2023, event, "R").meeting_key == 1224
+
+
+def test_season_before_2023_is_rejected_without_contacting_openf1(tmp_path):
+    client, transport = resolver(tmp_path)
+
+    with pytest.raises(openf1.UnsupportedSelectionError, match="2023 onwards") as error:
+        client.resolve(2022, "Monaco Grand Prix", "R")
+
+    assert error.value.status_code == 422
+    assert transport.calls == []
+
+
+@pytest.mark.parametrize("requested", ["Practice 1", "Practice 3", "FP2", "practice"])
+def test_practice_is_not_supported_yet(tmp_path, requested):
+    client, transport = resolver(tmp_path)
+    with pytest.raises(openf1.UnsupportedSelectionError, match="Practice sessions are not supported yet") as error:
+        client.resolve(2026, "Las Vegas Grand Prix", requested)
+    assert error.value.status_code == 422
+    assert transport.calls == []
+
+
+@pytest.mark.parametrize("requested", ["Day 1", "Warm up", "Q4"])
+def test_unknown_session_value_is_rejected(tmp_path, requested):
+    client, _ = resolver(tmp_path)
+    with pytest.raises(openf1.UnsupportedSelectionError, match="Unknown session") as error:
+        client.resolve(2026, "Las Vegas Grand Prix", requested)
+    assert error.value.status_code == 422
+
+
+def test_unknown_event_is_not_found(tmp_path):
+    client, _ = resolver(tmp_path)
+    with pytest.raises(openf1.NotFoundError, match="Atlantis Grand Prix") as error:
+        client.resolve(2026, "Atlantis Grand Prix", "R")
+    assert error.value.status_code == 404
+
+
+def test_session_the_weekend_did_not_hold_is_not_found(tmp_path):
+    client, _ = resolver(tmp_path)
+    with pytest.raises(openf1.NotFoundError, match="did not hold a Sprint session") as error:
+        client.resolve(2023, "Monaco Grand Prix", "Sprint")
+    assert error.value.status_code == 404
+
+
+def test_cancelled_weekend_is_not_found(tmp_path):
+    client, _ = resolver(tmp_path)
+    with pytest.raises(openf1.NotFoundError, match="cancelled"):
+        client.resolve(2023, "Emilia Romagna Grand Prix", "R")
+
+
+def test_relocated_event_prefers_the_meeting_that_was_held(tmp_path):
+    client, _ = resolver(tmp_path)
+    session = client.resolve(2026, "Bahrain Grand Prix", "R")
+    assert session.meeting_key == 1308 and session.location == "Kuala Lumpur"
+
+
+def test_location_and_date_fallback_when_the_name_differs(tmp_path):
+    schedule = [{"name": "Grand Prix de Monte-Carlo", "location": "Monte Carlo", "date": "2026-06-07"}]
+    client, _ = resolver(tmp_path, schedule=lambda year: schedule)
+
+    assert client.resolve(2026, "Grand Prix de Monte-Carlo", "Q").session_key == 11295
+
+
+def test_location_fallback_needs_a_date_within_the_weekend(tmp_path):
+    schedule = [{"name": "Grand Prix de Monte-Carlo", "location": "Monte Carlo", "date": "2026-06-21"}]
+    client, _ = resolver(tmp_path, schedule=lambda year: schedule)
+
+    with pytest.raises(openf1.NotFoundError):
+        client.resolve(2026, "Grand Prix de Monte-Carlo", "R")
+
+
+def test_schedule_is_only_consulted_when_the_name_does_not_match(tmp_path):
+    def schedule(year):
+        raise AssertionError("schedule lookup not needed")
+
+    client, _ = resolver(tmp_path, schedule=schedule)
+    assert client.resolve(2026, "Belgian Grand Prix", "R").meeting_key == 1290
+
+
+def test_past_year_lists_are_cached_on_disk_and_the_current_year_in_memory(tmp_path):
+    client, transport = resolver(tmp_path)
+    client.resolve(2023, "Monaco Grand Prix", "R")
+    client.resolve(2026, "Monaco Grand Prix", "R")
+    client.resolve(2026, "Belgian Grand Prix", "R")
+
+    assert len(list((tmp_path / "year-2023").glob("*.json"))) == 2
+    assert not (tmp_path / "year-2026").exists()
+    assert len(transport.calls) == 4  # meetings and sessions once per year
+
+    restarted, offline = resolver(tmp_path, transport=FakeTransport(refuse))
+    assert restarted.resolve(2023, "Monaco Grand Prix", "R").session_key == 9094
+    assert offline.calls == []
+
+
+def test_resolution_reports_openf1_failure_as_openf1_error(tmp_path):
+    client, _ = resolver(tmp_path, transport=FakeTransport(status(503)))
+    with pytest.raises(openf1.OpenF1Error, match="OpenF1"):
+        client.resolve(2026, "Las Vegas Grand Prix", "R")
