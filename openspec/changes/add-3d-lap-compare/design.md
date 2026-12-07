@@ -26,7 +26,7 @@ See proposal.md for motivation. Current state and constraints:
   - A corner's `length` is the distance along the outline from point 0, in decimetres, and corner positions lie on the outline.
   - Outline point 0 is not the start/finish line: lap starts sit a median 6–17 m after it. `marshalSectors[0]` is not the start/finish line either.
 - **Frontend:** React 18 and Vite, with no 3D stack yet. `vite.config.ts` passes `react` without calling it.
-- **Backend:** `numpy` is only present through FastF1.
+- **Backend:** `numpy` was only present through FastF1; task 2.4 adds it to `backend/requirements.txt`.
 
 ## Spike results (task 1.1)
 
@@ -44,7 +44,7 @@ Key findings:
 2. **Frame and units:** see Context. Decimetres, the MultiViewer frame, right-handed, `z` up.
 3. **MultiViewer quirks:** see Context. Stale outlines, not closed, sparse points; Monaco's residuals come from the stale outline.
 4. **Start/finish line:** lap starts sit a median 6–17 m after outline point 0. The median of about 10 lap-start crossings is the right method: their IQR is 4–12 m, so `date_start` is good to about ±0.1 s.
-5. **Elevation:** `z` is always present, in 0.1 m steps, and differs by 0.02–0.04 m between laps. Real gradients peak at 15.6 % (Spa). At Suzuka's crossover bridge, one sample per lap drops to the lower road's height (an apparent 40–55 % gradient, at the same spot every lap). The 50 m running median plus the 20 % gradient clamp remove it, so both stay. Projection must be windowed at the crossover.
+5. **Elevation:** `z` is always present, in 0.1 m steps, and differs by 0.02–0.04 m between laps. Real gradients peak at 15.6 % (Spa). At Suzuka's crossover bridge, one sample per lap drops to the lower road's height (an apparent 40–55 % gradient, at the same spot every lap). The spike expected the 50 m running median plus the 20 % gradient clamp to remove it; building the track (task 3.3) showed that with three laps they leave a dip of about 2 m, so a spike filter drops such samples first (D4, step 6). The opposite also happens: on the lower road, one sample reports the bridge's height. Projection must be windowed at the crossover.
 6. **Sampling:** intervals are typically 0.16–0.30 s. 19 of 7,187 intervals were longer than 1.0 s, none longer than 1.5 s. Projected distance went backwards 5 times, by 0.8–3.0 m, so a running maximum is needed.
 7. **Car data:** brake values 0, 100 and 104 were seen (Las Vegas 2026); `drs` is null throughout 2026. At 320 km/h with 0.24 s between car samples, `uncertainty_m` is about 21 m.
 
@@ -102,35 +102,43 @@ A public site has no F1 account. Using one provider gives the same behaviour in 
   - Downloading the whole session's positions (about 25 MB of JSON): too heavy for phase A, and left to phase B.
 
 ### D4. Track geometry from the session's own laps, with corners from MultiViewer
-The spike showed that positions sit on the timing feed's reference line, and that MultiViewer can serve an outline from an older layout. The session's own laps are therefore the best centreline: they are the line the positions are snapped to, for this session's layout.
+The spike showed that positions sit on the timing feed's reference line, and that MultiViewer can serve an outline from an older layout. The session's own laps are therefore the best centreline: they are the line the positions are snapped to, for this session's layout. The geometry lives in `backend/app/track_geometry.py` (pure numpy, tested on synthetic tracks); fetching, caching and the response are in `backend/app/track.py`.
 
 A **clean lap** here is a lap with a lap time that is neither a pit-out nor a pit-in lap (from `/laps` and `/pit`). Deleted laps count, because their positions are snapped to the same line. This keeps the track independent of the race-control labels built in group 4.
 
-1. **Laps:** the three fastest clean laps, from different drivers where possible. Fetch each one's `/location` over its lap window ±2 s and convert decimetres to metres. Laps without position samples are skipped; the track is built from those that have them (one is enough).
-2. **Provisional line:** the fastest lap's samples from its start to its end, closed, through a closed centripetal Catmull-Rom spline resampled every 1 m.
-3. **Merge:** project every sample of the three laps onto the provisional line, using the windowed projection of D5. For each metre, take the median signed lateral offset of the samples within ±5 m of it and move the point by that offset along the normal. Gaps are filled by interpolation.
-4. **Centreline:** close the merged points, fit a closed centripetal Catmull-Rom spline and resample it every 1 m. The laps run in the direction of travel, so the centreline does too.
-5. **Start/finish line:** the median of the lap-start crossings in the fetched windows, projected onto the centreline: each lap gives its own start and the start of the next lap at its end, so six crossings. The nearest centreline point becomes index 0. The heading comes from the tangent there.
-6. **Elevation** from the same laps' `z`:
-   - For each 1 m point, take the median `z` of the samples within ±10 m of it, and fill gaps by interpolation.
-   - Smooth with a 50 m running median, then clamp the gradient to ±20 % with a forward and a backward pass, and subtract the minimum. Both steps stay: together they remove the one-sample drop at Suzuka's crossover bridge.
-   - If there is no variation or no `z`, use zeros and `"none"`.
+1. **Laps:** the three fastest clean laps, from different drivers where possible; when fewer than three drivers have clean laps, the remaining places go to those drivers' next fastest laps. Fetch each one's `/location` over its lap window ±2 s (the same request the lap traces make, so the cached response is shared) and convert decimetres to metres. A lap counts as having position samples when at least 20 of them fall inside its lap window; fewer cannot describe a lap. Laps without them are skipped, not replaced, and the track is built from the others (one is enough).
+2. **Provisional line:** the fastest lap's samples from its start to its end, closed, through a closed centripetal Catmull-Rom spline resampled every 1 m. Samples that step backwards along the direction of travel (the feed's distance goes back by up to 3 m) and trailing samples that already lie past the first one (the lap end overlapping its start by the timing jitter) are dropped first, so the spline cannot loop.
+3. **Merge:** project every sample of the chosen laps onto the provisional line, using the windowed projection of D5; samples more than 36 m from it are ignored. For each metre, take the median signed lateral offset of the samples within ±5 m of it and move the point by that offset along the normal. Gaps are filled by interpolation.
+4. **Centreline:** close the merged points, fit a closed centripetal Catmull-Rom spline and resample it every 1 m. The laps run in the direction of travel, so the centreline does too. The list has no duplicate closing point: the last point joins the first, so `distance_m` runs from 0 to `length_m` minus one spacing.
+5. **Start/finish line:** the median of the lap-start crossings in the fetched windows, projected onto the centreline: each lap gives its own start and the start of the next lap at its end, so up to six crossings (a crossing counts when samples lie within 1 s on both sides of it). The centreline is resampled so that its first point lies exactly at that median, rather than snapping to the nearest existing point (a difference of at most 0.5 m). The heading comes from the tangent there.
+6. **Elevation** from the same laps' `z`, in this order:
+   - **Spike filter, per lap:** drop a sample whose height is off the median of the two samples before and the two after it by more than 1 m and more than 20 % of the mean distance to its two neighbours. The median ignores one wrong neighbour, so only the wrong sample stands out; on a straight slope below 20 % the median is off by less than that limit however unevenly the samples are spaced, and real gradients stay below about 16 %. This is what removes Suzuka's crossover glitch: with three laps at about 300 km/h, a ±10 m window holds about one sample per lap, so the drop fills about 30 m of per-metre medians, more than the running median removes (a 2 m dip remained without the filter). On the four spike circuits it drops only the samples at Suzuka's crossover.
+   - **Median per metre:** for each 1 m point, the median `z` of the remaining samples within ±10 m of it; gaps filled by interpolation.
+   - **50 m running median**, then the **gradient clamped to ±20 %** with forward and backward passes (repeated until the closing pair of the loop also holds).
+   - **20 m running mean.** Medians keep the steps of the source's 0.1 m heights, which the clamp turns into short 20 % ramps (every spike circuit, Las Vegas included, showed 20 % without it). An average of neighbouring points can never be steeper than the steepest of them, so the clamp still holds. With it the steepest gradients come out at Spa 17.6 %, Monaco 14 %, Suzuka 11 % and Las Vegas 4.5 %, close to the spike's measurements.
+   - **Lowest point 0:** subtract the minimum.
+   - If no sample has `z`, or the result varies by less than 0.05 m (half the source's step), use zeros and `"none"`.
 7. **Curvature:** the rate of change of the tangent angle over ±5 m, averaged over 15 m. Positive means a left-hand bend.
 8. **Corners and rotation from MultiViewer:**
-   - Request the session's year; MultiViewer may answer with an older outline, which is fine for corners.
+   - Request the session's year; MultiViewer may answer with an older outline, which is fine for corners (`data_source` names the outline's year when it differs). MultiViewer is fetched through a second instance of the OpenF1 client (generic User-Agent, retries, single-flight; 2 retries and a 10 s timeout, because it is decoration), not counted against OpenF1's rate limit and never written to disk.
    - `distance_m` comes from projecting the corner's `trackPosition` (decimetres to metres) onto the centreline. `x`, `y` and `z` are the centreline point at that distance. The `length` field is not used, because it counts from outline point 0, which is not the start/finish line.
+   - Corners more than 50 m from the centreline are dropped: they belong to a layout this session did not use.
    - `side` comes from the sign of the mean curvature within ±20 m.
    - `angle_deg` and `rotation_deg` are MultiViewer's.
-   - If MultiViewer fails, the track has no corners, `rotation_deg` is 0 and `corners_source` is `"none"`; `data_source` says so.
-9. **No positions, no track:** when no clean lap has position samples, the endpoint responds 404 with a `detail` saying the session has no position data to build the track from. Cars couldn't be placed in that session anyway, so there is no outline-only fallback.
-10. **Checks** (pytest on synthetic laps, and the end-to-end run in task 10.6):
+   - If MultiViewer fails, or answers with no usable corner (none with a number and a position, or all of them dropped), it counts as unavailable: the track has no corners, `rotation_deg` is 0 and `corners_source` is `"none"`; `data_source` says so.
+9. **No positions, no track:** the endpoint responds 404 with a `detail` saying the session has no position data to build the track from when none of the three chosen laps has position samples (at least 20 inside its window), or when the session has no clean lap at all. Checking every clean lap instead would cost one request per lap, and a session whose three fastest clean laps have no positions has no usable position data. Cars couldn't be placed in that session anyway, so there is no outline-only fallback.
+10. **Checks** (pytest on synthetic laps and on recorded Suzuka 2025 qualifying data, and the end-to-end run in task 10.6):
     - at least 95 % of the fastest clean lap's samples lie within 1 m of the centreline;
     - `length_m` within 2 % of the fastest clean lap's speed-integrated distance. Never against the official circuit length, which is 0.6–2 % longer.
-11. **Cache:** `backend/.cache/track/<year>/<event-slug>/<session>/v<schema>.json`, for finished sessions. A track built while MultiViewer was unavailable (`corners_source` `"none"`) is never written to disk: it is kept in memory for 10 minutes and then rebuilt, so corners appear once MultiViewer is back. The rebuild only costs the MultiViewer call, because the OpenF1 responses are cached.
+
+    These are test-time checks, not computed per request: the length check needs the lap's `/car_data`, which building a track does not otherwise fetch. The helpers `share_within` and `speed_integrated_distance` in `track_geometry` stay for task 10.6. The live run on 7 Dec 2026 gave 100 % within 1 m and +0.07 % (Monaco 2024 qualifying) and −0.18 % (Suzuka 2025 qualifying).
+11. **Cache:** `backend/.cache/track/<year>/<event-slug>/<session code>/v<schema>.json`, for finished sessions built with corners. It is read before the session is resolved, so a stored track needs no upstream request at all; aliases such as `Q` and `Qualifying` share one file. A track built while MultiViewer was unavailable (`corners_source` `"none"`) is never written to disk: it is kept in memory for 10 minutes and then rebuilt, so corners appear once MultiViewer is back. The rebuild only costs the MultiViewer call, because the OpenF1 responses are cached. A track of a session that is not final yet is kept in memory for 60 s, like OpenF1's own responses.
+12. **Response:** besides the fields the spec lists, `source_laps` names the laps the centreline was built from (driver number, lap number, lap time), and `data_source` names them too. `event` and `session` echo OpenF1's names (for example "Japanese Grand Prix" and "Qualifying"), not the request's raw strings, so a cached response is the same for every alias that shares it.
 
 - *Alternatives:*
   - MultiViewer's outline as the centreline, as this plan first proposed, or as a fallback when the laps have no positions. Rejected after the spike: it can come from an older layout (Monaco 2024 got the 2022 outline, 5.4 m off), its start is not the start/finish line, and its points can be sparse. The session's laps are on the line positions are snapped to. As a fallback it would draw a track with no elevation, an approximate start line and no cars to place on it.
   - The fastest lap alone: one lap's dropouts and sparse samples at speed would shape the track; three laps fill each other's gaps.
+  - A wider running median instead of the spike filter: it would remove the bridge glitch, but it also flattens real crests and dips over that length.
   - Hand-made circuit meshes: they don't scale to every circuit and don't line up with the data.
   - GeoJSON outlines with a latitude/longitude fit per circuit: only useful for real-world scenery, which is out of scope.
 

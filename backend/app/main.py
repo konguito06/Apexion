@@ -5,13 +5,17 @@ from typing import Any
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from . import data, evaluation, f1_account, openf1, race_control
+from . import data, evaluation, f1_account, openf1, race_control, track
 from .simulation import DEFAULT_BASELINE_PACE_SECONDS, DEFAULT_DEGRADATION_SECONDS_PER_LAP, DEFAULT_PIT_LOSS_SECONDS, Strategy, optimise_with_metadata, simulate
 
 app = FastAPI(title="Apexion API", version="0.1.0", description="Historical F1 data and transparent strategy simulation")
 cors_origins = [origin.strip() for origin in os.getenv("APEXION_CORS_ORIGINS", "").split(",") if origin.strip()]
+# Compress bodies over 1 KB for clients that accept gzip (a track's centreline is several hundred KB of JSON).
+# Added before CORS, so CORS stays the outermost layer and answers preflight requests itself.
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 app.add_middleware(CORSMiddleware, allow_origins=cors_origins, allow_methods=["GET", "POST"], allow_headers=["Content-Type"])
 
 
@@ -214,6 +218,71 @@ class TelemetryCompareRequest(BaseModel):
         return value
 
 
+class TrackCoordinateSystem(BaseModel):
+    units: str
+    up: str
+    note: str
+
+
+class TrackPoint(BaseModel):
+    x: float
+    y: float
+    z: float
+    distance_m: float
+    curvature: float
+
+
+class TrackCorner(BaseModel):
+    number: int
+    letter: str
+    x: float
+    y: float
+    z: float
+    distance_m: float
+    angle_deg: float
+    side: str
+
+
+class TrackStartFinish(BaseModel):
+    x: float
+    y: float
+    z: float
+    heading_deg: float
+
+
+class TrackSourceLap(BaseModel):
+    driver_number: int
+    lap_number: int
+    lap_time_s: float
+
+
+class TrackResponse(BaseModel):
+    """Approximate circuit geometry in the timing feed's frame (metres, z up), built from the session's own laps.
+
+    ``centreline`` points are 1 m apart in the direction of travel, starting on the start/finish line at
+    ``distance_m`` 0; the loop closes from the last point back to the first. ``curvature`` is in 1/m, positive
+    in left-hand bends. Headings and angles are degrees anticlockwise from the +x axis.
+    """
+
+    year: int
+    event: str
+    session: str
+    circuit_name: str | None
+    coordinate_system: TrackCoordinateSystem
+    centreline: list[TrackPoint]
+    length_m: float
+    width_m: float
+    width_source: str
+    corners: list[TrackCorner]
+    start_finish: TrackStartFinish
+    rotation_deg: float
+    elevation_source: str
+    corners_source: str
+    source_laps: list[TrackSourceLap]
+    provider: str
+    data_source: str
+
+
 def _source_error(feature: str, exc: Exception) -> str:
     if "not been loaded yet" in str(exc).lower() or "datanotloaded" in type(exc).__name__.lower():
         return f"FastF1 could not load {feature}. Check upstream availability; the current F1 timing feed may require F1_USERNAME and F1_PASSWORD."
@@ -221,20 +290,27 @@ def _source_error(feature: str, exc: Exception) -> str:
 
 
 def openf1_response(year: int, event: str, session: str | None,
-                    build: Callable[[openf1.OpenF1Session], dict[str, Any]]) -> dict[str, Any]:
+                    build: Callable[[openf1.OpenF1Session], dict[str, Any]],
+                    cached: Callable[[], dict[str, Any] | None] | None = None) -> dict[str, Any]:
     """Shared wrapper for OpenF1-backed routes.
 
     Resolves the app's selection, calls ``build`` with the OpenF1 session and names the provider on the result.
-    Unsupported selections become 422, unknown events, sessions not held and other ``openf1.NotFoundError``s
-    become 404, and OpenF1 failures become 503; every ``detail`` is a plain string.
+    ``cached``, when given, is asked first: a payload it returns is served without resolving the session, so a
+    stored result needs no upstream request at all. A ``data_source`` in the payload is appended to OpenF1's own
+    provenance sentence. Unsupported selections become 422, unknown events, sessions not held and other
+    ``openf1.NotFoundError``s become 404, and OpenF1 failures become 503; every ``detail`` is a plain string.
     """
     try:
-        payload = build(openf1.resolve_session(year, event, session))
+        payload = cached() if cached is not None else None
+        if payload is None:
+            payload = build(openf1.resolve_session(year, event, session))
     except openf1.SelectionError as exc:
         raise HTTPException(exc.status_code, str(exc)) from exc
     except openf1.OpenF1Error as exc:
         raise HTTPException(503, str(exc)) from exc
-    return {**payload, "provider": openf1.PROVIDER, "data_source": openf1.DATA_SOURCE}
+    own = payload.get("data_source")
+    data_source = f"{openf1.DATA_SOURCE}. {own}" if own else openf1.DATA_SOURCE
+    return {**payload, "provider": openf1.PROVIDER, "data_source": data_source}
 
 
 @app.get("/api/health")
@@ -369,6 +445,13 @@ def compare_telemetry(request: TelemetryCompareRequest):
         raise
     except Exception as exc:
         raise HTTPException(503, _source_error("telemetry comparison", exc)) from exc
+
+
+@app.get("/api/sessions/{year}/{event}/track", response_model=TrackResponse)
+def get_track(year: int, event: str, session: str = "R"):
+    return openf1_response(year, event, session,
+                           lambda resolved: track.session_track(year, event, session, resolved),
+                           cached=lambda: track.cached_track(year, event, session))
 
 
 @app.post("/api/simulations", response_model=SimulationResponse)

@@ -17,17 +17,17 @@
 
 ## 3. Track geometry
 
-- [ ] 3.1 Build the centreline from the session's laps:
+- [x] 3.1 Build the centreline from the session's laps:
   - pick the three fastest clean laps (a lap time, not pit-in or pit-out), from different drivers where possible, and fetch their `/location`;
   - decimetres to metres, a provisional line from the fastest lap, windowed projection of all three laps onto it, and the median lateral offset per metre;
   - close the merged points, fit a closed centripetal Catmull-Rom spline and resample every 1 m;
   - start/finish line from the median of the lap-start crossings.
 
   Pytest on a synthetic oval with three noisy laps: closure, spacing of 2 m or less, start point, and a figure-eight track that crosses itself.
-- [ ] 3.2 Handle thin position data: skip clean laps without position samples and build from the rest, fall back to the same driver's laps when fewer than three drivers have clean laps, and raise a not-found error when no clean lap has positions, with a `detail` saying the session has no position data to build the track from. Pytest for one lap missing, a single driver, and no positions at all.
-- [ ] 3.3 Add elevation from the same laps' `z`: median per metre, a 50 m running median, a 20 % gradient clamp, lowest point at 0, and `elevation_source`. Pytest for a hill, a flat track, missing `z`, and a one-sample drop at a crossover.
-- [ ] 3.4 Add curvature, the start/finish heading, and corners and `rotation_deg` from MultiViewer: corner position projected onto the centreline, `side`, ordering and `corners_source`. When MultiViewer fails: no corners, `rotation_deg` 0 and `corners_source` `none`. Pytest with fixture corners on a synthetic track that has one left and one right bend, and with MultiViewer failing.
-- [ ] 3.5 Add `GET /api/sessions/{year}/{event}/track` with the disk cache under `backend/.cache/track/`, the honesty fields, and 404/422/503 responses. The route fetches the three laps' `/location` through the OpenF1 client, so those responses are cached like the rest. A track with `corners_source` `none` is kept in memory for 10 minutes and never written to disk. API tests on synthetic laps: 95 % of the fastest lap within 1 m, `length_m` within 2 % of the speed-integrated distance, 404 with no positions, and a MultiViewer outage that is not cached on disk and gains corners on a rebuild.
+- [x] 3.2 Handle thin position data: skip clean laps without position samples and build from the rest, fall back to the same driver's laps when fewer than three drivers have clean laps, and raise a not-found error when no clean lap has positions, with a `detail` saying the session has no position data to build the track from. Pytest for one lap missing, a single driver, and no positions at all.
+- [x] 3.3 Add elevation from the same laps' `z`: median per metre, a 50 m running median, a 20 % gradient clamp, lowest point at 0, and `elevation_source`. Pytest for a hill, a flat track, missing `z`, and a one-sample drop at a crossover.
+- [x] 3.4 Add curvature, the start/finish heading, and corners and `rotation_deg` from MultiViewer: corner position projected onto the centreline, `side`, ordering and `corners_source`. When MultiViewer fails: no corners, `rotation_deg` 0 and `corners_source` `none`. Pytest with fixture corners on a synthetic track that has one left and one right bend, and with MultiViewer failing.
+- [x] 3.5 Add `GET /api/sessions/{year}/{event}/track` with the disk cache under `backend/.cache/track/`, the honesty fields, and 404/422/503 responses. The route fetches the three laps' `/location` through the OpenF1 client, so those responses are cached like the rest. A track with `corners_source` `none` is kept in memory for 10 minutes and never written to disk. API tests on synthetic laps: 95 % of the fastest lap within 1 m, `length_m` within 2 % of the speed-integrated distance, 404 with no positions, and a MultiViewer outage that is not cached on disk and gains corners on a rebuild.
 
 ## 4. Lap traces
 
