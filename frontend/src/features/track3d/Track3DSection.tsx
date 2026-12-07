@@ -3,6 +3,7 @@ import { CircleHelp, RefreshCw, Rotate3d } from 'lucide-react';
 import { ApiError } from '../../api';
 import { ErrorBoundary } from '../../components/ErrorBoundary';
 import { loadLapCatalogue, loadLapTrace, loadTrack } from './api';
+import { DECORATIVE_NOTE } from './honesty';
 import { LapPicker } from './LapPicker';
 import { carColors, carLabel, defaultSelection, lapKey, MIN_LAPS } from './selection';
 import { track3dSupport } from './support';
@@ -101,7 +102,7 @@ function CompareLaps({ year, event, session }: Track3DSectionProps) {
               <Suspense fallback={<StageMessage><span className="loading-spinner" aria-hidden="true"/>Loading the 3D view…</StageMessage>}><Scene track={track.data} cars={cars}/></Suspense>
             </ErrorBoundary>}
     </div>
-    {track.status === 'ready' && <div className="data-provenance"><b>{track.data.provider}</b><span>{track.data.data_source}</span>{laps && <span>{laps.data_source}</span>}</div>}
+    {track.status === 'ready' && <div className="data-provenance"><b>{track.data.provider}</b><span>{track.data.data_source}</span>{laps && <span>{laps.data_source}</span>}<span>{DECORATIVE_NOTE}</span></div>}
   </>;
 }
 

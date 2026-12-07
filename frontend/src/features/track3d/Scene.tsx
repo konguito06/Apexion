@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { Canvas } from '@react-three/fiber';
 import { CameraRig } from './CameraRig';
 import { CornerLabels } from './CornerLabels';
+import { Kerbs } from './KerbMesh';
 import { circuitExtent, prepareCentreline, type Centreline, type CircuitExtent } from './geometry';
 import { sceneRanges, type SceneRanges } from './ranges';
 import { textureUrl, useSurfaceTexture } from './sceneObjects';
@@ -30,13 +31,16 @@ export default function Scene({ track }: SceneProps) {
   </Canvas>;
 }
 
-/** Everything drawn from the track geometry. Corner numbers only when the track has corners. */
+/** Everything drawn from the track geometry. Kerbs and corner numbers only when the track has corners. */
 function Circuit({ track, line, extent, ranges }: { track: TrackGeometry; line: Centreline; extent: CircuitExtent; ranges: SceneRanges }) {
   const tarmac = useSurfaceTexture(textureUrl('tarmac.webp'));
   const grass = useSurfaceTexture(textureUrl('grass.webp'));
   return <>
     <Surroundings line={line} extent={extent} ranges={ranges} widthM={track.width_m} grass={grass} shadows={SHADOWS}/>
     <TrackSurface line={line} widthM={track.width_m} tarmac={tarmac}/>
-    {track.corners.length > 0 && <CornerLabels corners={track.corners}/>}
+    {track.corners.length > 0 && <>
+      <Kerbs line={line} corners={track.corners} widthM={track.width_m}/>
+      <CornerLabels corners={track.corners}/>
+    </>}
   </>;
 }

@@ -250,3 +250,20 @@ export function cornerLabelPosition(corner: Corner, offset = CORNER_LABEL_OFFSET
   const angle = (corner.angle_deg * Math.PI) / 180;
   return toThree(corner.x + Math.cos(angle) * offset, corner.y + Math.sin(angle) * offset, corner.z + height);
 }
+
+/** Several ribbons as one mesh (one draw call), with indices shifted to each part's vertices. */
+export function mergeRibbons(parts: RibbonData[]): RibbonData {
+  const vertices = parts.reduce((sum, part) => sum + part.positions.length / 3, 0);
+  const indexCount = parts.reduce((sum, part) => sum + part.indices.length, 0);
+  const merged: RibbonData = { positions: new Float32Array(vertices * 3), normals: new Float32Array(vertices * 3), uvs: new Float32Array(vertices * 2), indices: new Uint32Array(indexCount) };
+  let vertex = 0, index = 0;
+  for (const part of parts) {
+    merged.positions.set(part.positions, vertex * 3);
+    merged.normals.set(part.normals, vertex * 3);
+    merged.uvs.set(part.uvs, vertex * 2);
+    for (let i = 0; i < part.indices.length; i += 1) merged.indices[index + i] = part.indices[i] + vertex;
+    vertex += part.positions.length / 3;
+    index += part.indices.length;
+  }
+  return merged;
+}

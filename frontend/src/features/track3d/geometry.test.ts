@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  buildRibbon, circuitExtent, cornerLabel, cornerLabelPosition, limitOffset, prepareCentreline, ribbonStations, sampleCentreline, toThree,
+  buildRibbon, circuitExtent, cornerLabel, cornerLabelPosition, limitOffset, mergeRibbons, prepareCentreline, ribbonStations, sampleCentreline, toThree,
   type RibbonData,
 } from './geometry';
 import { trackFixture } from './fixtures';
@@ -202,5 +202,21 @@ describe('corner labels', () => {
     expect(x).toBeCloseTo(-100, 9);
     expect(y).toBeCloseTo(12, 9);
     expect(z).toBeCloseTo(-140, 9);
+  });
+});
+
+describe('mergeRibbons', () => {
+  it('concatenates ribbons and shifts the indices of later parts', () => {
+    const { points, length } = circle(100);
+    const line = prepareCentreline(points, length);
+    const a = buildRibbon(line, { left: 7, right: 6, start: 10, end: 12 });
+    const b = buildRibbon(line, { left: -6, right: -7, start: 300, end: 301 });
+    const merged = mergeRibbons([a, b]);
+    const aVertices = a.positions.length / 3;
+    expect(merged.positions.length).toBe(a.positions.length + b.positions.length);
+    expect(Array.from(merged.indices.slice(0, a.indices.length))).toEqual(Array.from(a.indices));
+    expect(Array.from(merged.indices.slice(a.indices.length))).toEqual(Array.from(b.indices, i => i + aVertices));
+    expect(Array.from(merged.uvs.slice(aVertices * 2))).toEqual(Array.from(b.uvs));
+    expect(mergeRibbons([]).positions.length).toBe(0);
   });
 });

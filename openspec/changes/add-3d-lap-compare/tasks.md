@@ -69,7 +69,7 @@
 
 - [x] 6.1 Draw the tarmac ribbon from the centreline (width, elevation, texture repeating along distance), the start/finish line and the corner numbers. The initial camera frames the circuit using `rotation_deg`.
 - [x] 6.2 Add grass verges, the ground plane and fog, the procedural sky, `RoomEnvironment` reflections, and the sun with shadows that follow the camera target. Add the CC0 textures under `frontend/public/textures/`.
-- [ ] 6.3 Add decorative kerbs on the inside of each corner. Vitest for the kerb span helper: start and end distances, side, and wrapping at the line.
+- [x] 6.3 Add decorative kerbs on the inside of each corner. Vitest for the kerb span helper: start and end distances, side, and wrapping at the line.
 
 ## 7. Cars and motion
 

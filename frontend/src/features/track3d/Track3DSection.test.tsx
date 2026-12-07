@@ -16,6 +16,7 @@ import Track3DSection from './Track3DSection';
 import { track3dSupport } from './support';
 import { clearTrack3DCache } from './api';
 import { catalogueFixture, trackFixture, traceFixture } from './fixtures';
+import { DECORATIVE_NOTE } from './honesty';
 
 beforeEach(() => { stub.webgl = true; stub.sceneThrows = false; });
 afterEach(() => { cleanup(); clearTrack3DCache(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -94,6 +95,9 @@ describe('Track3DSection selection states', () => {
     expect(urls).toContain('/api/sessions/2026/Example%20Grand%20Prix/lap-traces?session=Qualifying');
     expect(urls).toContain('/api/sessions/2026/Example%20Grand%20Prix/lap-traces/VER/18?session=Qualifying');
     expect(screen.getByText(trackFixture.data_source)).toBeTruthy();
+    // Kerbs, width, grass and sky are described as decoration next to the provenance.
+    expect(screen.getByText(DECORATIVE_NOTE)).toBeTruthy();
+    expect(DECORATIVE_NOTE).toContain('kerbs, placed from corner positions');
   });
 });
 
