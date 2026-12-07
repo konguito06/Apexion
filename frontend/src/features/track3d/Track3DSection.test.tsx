@@ -5,8 +5,23 @@ import { cleanup, render, screen } from '@testing-library/react';
 vi.mock('./Scene', () => ({ default: () => <div data-testid="scene"/> }));
 import Track3DSection from './Track3DSection';
 import { track3dSupport } from './support';
+import { clearTrack3DCache } from './api';
+import { catalogueFixture, trackFixture } from './fixtures';
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); clearTrack3DCache(); vi.unstubAllGlobals(); });
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+
+function stubSession() {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes('/track?')) return json(trackFixture);
+    if (url.includes('/lap-traces?')) return json(catalogueFixture);
+    return json({ detail: 'Not found' }, 404);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+}
 
 function stubFetch() {
   const fetchMock = vi.fn(async () => new Response('{}', { status: 200 }));
@@ -51,9 +66,14 @@ describe('Track3DSection selection states', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('starts the 3D view for a supported session', async () => {
-    stubFetch();
-    render(<Track3DSection year={2024} event="Monaco Grand Prix" session="Qualifying"/>);
+  it('requests the track and lap list, then selects the two fastest valid laps from different drivers', async () => {
+    const fetchMock = stubSession();
+    render(<Track3DSection year={2026} event="Example Grand Prix" session="Qualifying"/>);
+    expect(await screen.findByRole('group', { name: 'Car 1: VER · L18' })).toBeTruthy();
+    expect(screen.getByRole('group', { name: 'Car 2: NOR · L17' })).toBeTruthy();
     expect(await screen.findByTestId('scene')).toBeTruthy();
+    const urls = fetchMock.mock.calls.map(([input]) => String(input));
+    expect(urls).toContain('/api/sessions/2026/Example%20Grand%20Prix/track?session=Qualifying');
+    expect(urls).toContain('/api/sessions/2026/Example%20Grand%20Prix/lap-traces?session=Qualifying');
   });
 });
