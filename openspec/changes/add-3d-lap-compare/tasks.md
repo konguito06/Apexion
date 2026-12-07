@@ -55,7 +55,7 @@
 
 - [x] 5.1 Add `three`, `@react-three/fiber` v8 and `@react-three/drei` v9 at exact versions, plus a manual Rollup chunk for them. The `vite.config.ts` fix to `plugins: [react()]` lands earlier, as its own `fix(frontend)` pull request (see design.md, Migration Plan). Check that the Overview build doesn't load the 3D chunk.
 - [x] 5.2 Add the lazy-loaded "3D Track" section to the navigation, using the global season, event and session. Show messages for seasons before 2023, practice sessions and no session selected. Vitest for these states.
-- [ ] 5.3 Add API types and requests for `/track` and `/lap-traces`, cached in memory per session. Vitest against fixture JSON.
+- [x] 5.3 Add API types and requests for `/track` and `/lap-traces`, cached in memory per session. Vitest against fixture JSON.
 - [ ] 5.4 Add the lap picker:
   - 2–4 laps, showing their labels;
   - incomplete laps disabled;

@@ -1,0 +1,251 @@
+{
+ "driver": "VER",
+ "lap": 18,
+ "lap_time_s": 88.1,
+ "sector_times_s": [
+  26.43,
+  35.24,
+  26.43
+ ],
+ "labels": [
+  "fastest",
+  "personal_best"
+ ],
+ "position": [
+  {
+   "t_s": -2.0,
+   "x": -1.016,
+   "y": -14.215,
+   "z": 1.716,
+   "distance_m": -14.264,
+   "pit_lane": false
+  },
+  {
+   "t_s": 8.0,
+   "x": -15.84,
+   "y": 54.01,
+   "z": 3.08,
+   "distance_m": 57.055,
+   "pit_lane": false
+  },
+  {
+   "t_s": 18.0,
+   "x": -71.687,
+   "y": 95.908,
+   "z": 3.918,
+   "distance_m": 128.374,
+   "pit_lane": false
+  },
+  {
+   "t_s": 28.0,
+   "x": -141.335,
+   "y": 91.057,
+   "z": 3.821,
+   "distance_m": 199.693,
+   "pit_lane": false
+  },
+  {
+   "t_s": 38.0,
+   "x": -190.835,
+   "y": 41.821,
+   "z": 2.836,
+   "distance_m": 271.011,
+   "pit_lane": false
+  },
+  {
+   "t_s": 48.0,
+   "x": -196.058,
+   "y": -27.8,
+   "z": 1.444,
+   "distance_m": 342.33,
+   "pit_lane": false
+  },
+  {
+   "t_s": 58.0,
+   "x": -154.459,
+   "y": -83.87,
+   "z": 0.323,
+   "distance_m": 413.649,
+   "pit_lane": false
+  },
+  {
+   "t_s": 68.0,
+   "x": -86.314,
+   "y": -99.059,
+   "z": 0.019,
+   "distance_m": 484.968,
+   "pit_lane": false
+  },
+  {
+   "t_s": 78.0,
+   "x": -24.841,
+   "y": -65.963,
+   "z": 0.681,
+   "distance_m": 556.287,
+   "pit_lane": false
+  },
+  {
+   "t_s": 88.0,
+   "x": -0.003,
+   "y": -0.713,
+   "z": 1.986,
+   "distance_m": 627.605,
+   "pit_lane": false
+  }
+ ],
+ "car": [
+  {
+   "t_s": -1.95,
+   "speed_kph": 25.7,
+   "gear": 4,
+   "throttle_pct": 100,
+   "brake": 0,
+   "rpm": 10500,
+   "drs": null
+  },
+  {
+   "t_s": 8.05,
+   "speed_kph": 25.7,
+   "gear": 4,
+   "throttle_pct": 100,
+   "brake": 0,
+   "rpm": 10500,
+   "drs": null
+  },
+  {
+   "t_s": 18.05,
+   "speed_kph": 25.7,
+   "gear": 4,
+   "throttle_pct": 100,
+   "brake": 0,
+   "rpm": 10500,
+   "drs": null
+  },
+  {
+   "t_s": 28.05,
+   "speed_kph": 25.7,
+   "gear": 4,
+   "throttle_pct": 100,
+   "brake": 0,
+   "rpm": 10500,
+   "drs": null
+  },
+  {
+   "t_s": 38.05,
+   "speed_kph": 25.7,
+   "gear": 4,
+   "throttle_pct": 100,
+   "brake": 0,
+   "rpm": 10500,
+   "drs": null
+  },
+  {
+   "t_s": 48.05,
+   "speed_kph": 25.7,
+   "gear": 4,
+   "throttle_pct": 100,
+   "brake": 0,
+   "rpm": 10500,
+   "drs": null
+  },
+  {
+   "t_s": 58.05,
+   "speed_kph": 25.7,
+   "gear": 4,
+   "throttle_pct": 100,
+   "brake": 0,
+   "rpm": 10500,
+   "drs": null
+  },
+  {
+   "t_s": 68.05,
+   "speed_kph": 25.7,
+   "gear": 4,
+   "throttle_pct": 100,
+   "brake": 0,
+   "rpm": 10500,
+   "drs": null
+  },
+  {
+   "t_s": 78.05,
+   "speed_kph": 25.7,
+   "gear": 4,
+   "throttle_pct": 100,
+   "brake": 0,
+   "rpm": 10500,
+   "drs": null
+  },
+  {
+   "t_s": 88.05,
+   "speed_kph": 25.7,
+   "gear": 4,
+   "throttle_pct": 100,
+   "brake": 0,
+   "rpm": 10500,
+   "drs": null
+  }
+ ],
+ "channels": [
+  {
+   "name": "speed_kph",
+   "unit": "km/h",
+   "available": true
+  },
+  {
+   "name": "gear",
+   "unit": "",
+   "available": true
+  },
+  {
+   "name": "throttle_pct",
+   "unit": "%",
+   "available": true
+  },
+  {
+   "name": "brake",
+   "unit": "on/off",
+   "available": true
+  },
+  {
+   "name": "rpm",
+   "unit": "rpm",
+   "available": true
+  },
+  {
+   "name": "drs",
+   "unit": "state",
+   "available": false
+  }
+ ],
+ "events": [
+  {
+   "type": "brake_on",
+   "t_s": 20.0,
+   "distance_m": 142.6,
+   "x": -34.2,
+   "y": 94.0,
+   "z": 3.9,
+   "speed_kph": 25.7,
+   "gear": 4,
+   "corner": 1,
+   "uncertainty_m": 1.7
+  }
+ ],
+ "detection_rules": {
+  "brake": "1 when the source value is above 0, else 0",
+  "brake_on": "brake changes from 0 to 1 and stays 1 for at least two consecutive car samples"
+ },
+ "sample_interval_s": {
+  "position": 0.25,
+  "car": 0.25
+ },
+ "notes": [
+  "Brake is on/off, without pressure.",
+  "Positions arrive about four times per second.",
+  "Positions are matched by the timing feed to a single reference line, so racing lines and side-by-side positions are not available.",
+  "Along the track, positions are good to about ±0.1 s, which is several metres at speed.",
+  "0 samples were dropped as glitches."
+ ],
+ "provider": "OpenF1",
+ "data_source": "OpenF1 location and car data"
+}

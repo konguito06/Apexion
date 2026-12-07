@@ -1,0 +1,105 @@
+{
+ "year": 2026,
+ "event": "Example Grand Prix",
+ "session": "Qualifying",
+ "circuit_name": "Example Oval",
+ "coordinate_system": {
+  "units": "m",
+  "up": "z",
+  "note": "Origin and axes are those of the F1 timing feed."
+ },
+ "centreline": [
+  {
+   "x": 0.0,
+   "y": 0.0,
+   "z": 2.0,
+   "distance_m": 0.0,
+   "curvature": 0.01
+  },
+  {
+   "x": -29.289,
+   "y": 70.711,
+   "z": 3.414,
+   "distance_m": 78.54,
+   "curvature": 0.01
+  },
+  {
+   "x": -100.0,
+   "y": 100.0,
+   "z": 4.0,
+   "distance_m": 157.08,
+   "curvature": 0.01
+  },
+  {
+   "x": -170.711,
+   "y": 70.711,
+   "z": 3.414,
+   "distance_m": 235.619,
+   "curvature": 0.01
+  },
+  {
+   "x": -200.0,
+   "y": 0.0,
+   "z": 2.0,
+   "distance_m": 314.159,
+   "curvature": 0.01
+  },
+  {
+   "x": -170.711,
+   "y": -70.711,
+   "z": 0.586,
+   "distance_m": 392.699,
+   "curvature": 0.01
+  },
+  {
+   "x": -100.0,
+   "y": -100.0,
+   "z": 0.0,
+   "distance_m": 471.239,
+   "curvature": 0.01
+  },
+  {
+   "x": -29.289,
+   "y": -70.711,
+   "z": 0.586,
+   "distance_m": 549.779,
+   "curvature": 0.01
+  }
+ ],
+ "length_m": 628.319,
+ "width_m": 12,
+ "width_source": "nominal",
+ "corners": [
+  {
+   "number": 1,
+   "letter": "",
+   "x": -100.0,
+   "y": 100.0,
+   "z": 4.0,
+   "distance_m": 157.08,
+   "angle_deg": 90,
+   "side": "left"
+  },
+  {
+   "number": 2,
+   "letter": "",
+   "x": -100.0,
+   "y": -100.0,
+   "z": 0.0,
+   "distance_m": 471.239,
+   "angle_deg": 270,
+   "side": "left"
+  }
+ ],
+ "start_finish": {
+  "x": 0,
+  "y": 0,
+  "z": 2,
+  "heading_deg": 90
+ },
+ "rotation_deg": 90,
+ "elevation_source": "position_data",
+ "corners_source": "multiviewer",
+ "provider": "OpenF1",
+ "data_source": "OpenF1 positions: approximate reconstruction from public timing data, not surveyed; the centreline is the timing feed's reference line, not a racing line. Corners from MultiViewer."
+}
