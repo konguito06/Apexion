@@ -73,7 +73,7 @@
 
 ## 7. Cars and motion
 
-- [ ] 7.1 Write the placement helpers:
+- [x] 7.1 Write the placement helpers:
   - distance at a given time, and the car's place at `centreline(distance)` with no lateral offset;
   - time at a given distance (binary search);
   - the hide rule: "no data" when the nearest position sample is more than 1.0 s away (so only inside gaps longer than 2 s), and "in pit lane" when it has `pit_lane` true;
