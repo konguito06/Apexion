@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  alongTrackGap, channelsAt, emptyPlacement, headingFromTangent, markOverlaps, MAX_SAMPLE_GAP_S, pitchFromSlope, placeAtTime, sampleIndexAt, timeAtDistance,
+  alongTrackGap, channelsAt, emptyPlacement, headingFromTangent, labelRows, markOverlaps, MAX_SAMPLE_GAP_S, pitchFromSlope, placeAtTime, sampleIndexAt, timeAtDistance,
   type Placement,
 } from './placement';
 import { prepareCentreline, sampleCentreline } from './geometry';
@@ -244,5 +244,10 @@ describe('overlaps', () => {
     const out = [true, true, true, true, true];
     expect(markOverlaps([at(0), at(100)], LENGTH, out)).toBe(out);
     expect(out).toEqual([false, false]);
+  });
+
+  it('stacks the labels of overlapping cars', () => {
+    expect(labelRows([at(1200), at(1203), at(1205), at(3000)], LENGTH, [])).toEqual([0, 1, 2, 0]);
+    expect(labelRows([at(1200), at(1201, 'no_data'), at(1202)], LENGTH, [])).toEqual([0, 0, 1]);
   });
 });

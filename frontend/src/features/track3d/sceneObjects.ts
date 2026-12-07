@@ -51,25 +51,38 @@ export function useSurfaceTexture(url: string): Texture | null {
   return texture;
 }
 
-/** A corner number drawn on a small canvas, for a sprite. Uses the page's own fonts, so nothing is downloaded. */
-export function labelTexture(text: string): { texture: CanvasTexture; aspect: number } {
+/** The app's display font when it has loaded. */
+const LABEL_FONT = '700 40px "Titillium Web", "DM Sans", system-ui, sans-serif';
+
+/**
+ * A label (a corner number, a car's driver and lap) drawn on a small canvas, for a sprite. Uses the page's own fonts,
+ * so nothing is downloaded. `accent` colours the border, e.g. in the car's colour.
+ */
+export function labelTexture(text: string, accent?: string): { texture: CanvasTexture; aspect: number } {
   const canvas = document.createElement('canvas');
+  const context = canvas.getContext('2d');
+  // Sized to the text, measured in the font it is drawn in (an estimate where the canvas can't measure).
+  let textWidth = text.length * 30;
+  if (context) {
+    context.font = LABEL_FONT;
+    const measured = context.measureText(text).width;
+    if (measured > 0) textWidth = measured;
+  }
   const height = 64;
-  const width = Math.max(64, 28 + text.length * 30);
+  const width = Math.max(64, Math.ceil(textWidth) + 34);
   canvas.width = width;
   canvas.height = height;
-  const context = canvas.getContext('2d');
   if (context) {
     context.fillStyle = 'rgba(11, 13, 16, 0.78)';
     context.beginPath();
     // roundRect is missing from older browsers; a square box is fine there.
     if (typeof context.roundRect === 'function') context.roundRect(2, 2, width - 4, height - 4, 10); else context.rect(2, 2, width - 4, height - 4);
     context.fill();
-    context.strokeStyle = 'rgba(255, 255, 255, 0.5)';
-    context.lineWidth = 2;
+    context.strokeStyle = accent ?? 'rgba(255, 255, 255, 0.5)';
+    context.lineWidth = accent ? 5 : 2;
     context.stroke();
     context.fillStyle = '#ffffff';
-    context.font = '700 40px "Titillium Web", "DM Sans", system-ui, sans-serif'; // the app's display font when it has loaded
+    context.font = LABEL_FONT; // set again: resizing the canvas reset it
     context.textAlign = 'center';
     context.textBaseline = 'middle';
     context.fillText(text, width / 2, height / 2 + 2);

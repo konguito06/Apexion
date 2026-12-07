@@ -12,6 +12,9 @@ const EPS = 1e-9;
 /** Shown on the centreline; hidden because no position sample is near enough; or hidden because the car is in the pit lane. */
 export type CarVisibility = 'shown' | 'no_data' | 'pit_lane';
 
+/** What a hidden car is labelled with (track-3d-viewer spec, "Car motion without invented data"). */
+export const HIDDEN_TEXT: Record<Exclude<CarVisibility, 'shown'>, string> = { no_data: 'no data', pit_lane: 'in pit lane' };
+
 export type Placement = {
   visibility: CarVisibility;
   /**
@@ -162,6 +165,22 @@ export function markOverlaps(placements: readonly Placement[], lengthM: number, 
     for (let j = i + 1; j < placements.length; j += 1) {
       if (placements[j].visibility !== 'shown') continue;
       if (alongTrackGap(placements[i].distance, placements[j].distance, lengthM) <= OVERLAP_M) { out[i] = true; out[j] = true; }
+    }
+  }
+  return out;
+}
+
+/**
+ * How many label rows to lift each car's label, so the labels of overlapping cars stack instead of covering each
+ * other: the number of earlier shown cars within 6 m of it. Written into `out`.
+ */
+export function labelRows(placements: readonly Placement[], lengthM: number, out: number[]): number[] {
+  out.length = placements.length;
+  out.fill(0);
+  for (let i = 0; i < placements.length; i += 1) {
+    if (placements[i].visibility !== 'shown') continue;
+    for (let j = 0; j < i; j += 1) {
+      if (placements[j].visibility === 'shown' && alongTrackGap(placements[i].distance, placements[j].distance, lengthM) <= OVERLAP_M) out[i] += 1;
     }
   }
   return out;

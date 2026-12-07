@@ -5,6 +5,7 @@ import { ErrorBoundary } from '../../components/ErrorBoundary';
 import { loadLapCatalogue, loadLapTrace, loadTrack } from './api';
 import { DECORATIVE_NOTE } from './honesty';
 import { LapPicker } from './LapPicker';
+import { createPlaybackTime } from './playback';
 import { carColors, carLabel, defaultSelection, lapKey, MIN_LAPS } from './selection';
 import { track3dSupport } from './support';
 import { WEBGL_UNAVAILABLE, webglAvailable } from './webgl';
@@ -45,6 +46,8 @@ function CompareLaps({ year, event, session }: Track3DSectionProps) {
   const [selection, setSelection] = useState<LapRef[]>([]);
   const [traces, setTraces] = useState<Record<string, Load<LapTrace>>>({});
   const [webgl] = useState(webglAvailable);
+  // The moment the cars show, read by the scene every frame (see playback.ts).
+  const [playback] = useState(createPlaybackTime);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
@@ -99,7 +102,7 @@ function CompareLaps({ year, event, session }: Track3DSectionProps) {
         : track.status === 'loading' ? <StageMessage><span className="loading-spinner" aria-hidden="true"/>Loading the track geometry… building it from OpenF1 positions takes a few seconds the first time.</StageMessage>
           : track.status === 'error' ? <StageMessage alert><span>{track.message}</span>{track.retryable && <button type="button" className="secondary" onClick={() => setTrackAttempt(count => count + 1)}><RefreshCw size={13} aria-hidden="true"/> Retry loading the track</button>}</StageMessage>
             : <ErrorBoundary fallback={() => <StageMessage alert>{WEBGL_UNAVAILABLE}</StageMessage>}>
-              <Suspense fallback={<StageMessage><span className="loading-spinner" aria-hidden="true"/>Loading the 3D view…</StageMessage>}><Scene track={track.data} cars={cars}/></Suspense>
+              <Suspense fallback={<StageMessage><span className="loading-spinner" aria-hidden="true"/>Loading the 3D view…</StageMessage>}><Scene track={track.data} cars={cars} playback={playback}/></Suspense>
             </ErrorBoundary>}
     </div>
     {track.status === 'ready' && <div className="data-provenance"><b>{track.data.provider}</b><span>{track.data.data_source}</span>{laps && <span>{laps.data_source}</span>}<span>{DECORATIVE_NOTE}</span></div>}
