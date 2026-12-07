@@ -437,3 +437,114 @@ def test_a_session_without_clean_laps_is_not_found(tmp_path):
     with pytest.raises(openf1.NotFoundError, match="has no position data to build the track from"):
         track.build_geometry(SESSION, offline_client(transport, tmp_path))
     assert not any("/location?" in call for call in transport.calls)
+
+
+# 3.3 Elevation ---------------------------------------------------------------------------------------------------
+
+
+def hilly_oval(u):
+    """The oval with a 30 m hill: lowest at the line, highest halfway round."""
+    xyz = oval(u)
+    xyz[:, 2] = 12.0 + 15.0 * (1 - np.cos(2 * np.pi * u))
+    return xyz
+
+
+def lower_road_at_first_crossing(shape):
+    """A glitch for ``drive``: a sample within 5 m of the bridge (the first pass through the origin) reports the
+    height of the road below. Samples are at least 11 m apart, so that is at most one sample per pass."""
+
+    def glitch(s, xyz):
+        if abs((s + shape.length / 2) % shape.length - shape.length / 2) < 5.0:
+            xyz[2] = 5.0
+        return xyz
+
+    return glitch
+
+
+def gradients(z, spacing):
+    return np.abs(np.diff(np.append(z, z[0]))) / spacing
+
+
+def test_hill_heights_follow_the_samples_relative_to_the_lowest_point():
+    shape = Shape(hilly_oval)
+    laps, _ = three_laps(shape)
+
+    centreline = tg.build_centreline(laps)
+    z, source = tg.elevation_profile(centreline)
+
+    assert source == "position_data"
+    assert z.min() == 0 and z.max() == pytest.approx(30.0, abs=0.3)
+    assert gradients(z, centreline.spacing).max() <= tg.MAX_GRADIENT + 1e-9
+    truth = shape.at(shape.line().nearest(centreline.xy[::5]).s)[:, 2] - 12.0
+    assert np.abs(z[::5] - truth).max() < 0.3
+
+
+def test_flat_track_has_zero_heights_and_no_elevation_source():
+    shape = Shape(oval)  # every sample at the same height
+    laps, _ = three_laps(shape)
+
+    z, source = tg.elevation_profile(tg.build_centreline(laps))
+
+    assert source == "none" and not z.any()
+
+
+def test_samples_without_z_give_zero_heights_and_no_elevation_source():
+    shape = Shape(hilly_oval)
+    laps, _ = three_laps(shape, with_z=False)
+
+    z, source = tg.elevation_profile(tg.build_centreline(laps))
+
+    assert source == "none" and not z.any() and len(z) > 0
+
+
+def test_one_sample_per_lap_at_the_road_below_a_bridge_does_not_dip_the_bridge():
+    shape = Shape(lambda u: figure_eight(u, bridge=8.0))
+    laps, runs = three_laps(shape, glitch=lower_road_at_first_crossing(shape))
+    assert sum(lap.xyz[:, 2].tolist().count(5.0) for lap in laps) >= 3  # the glitch is in the data
+
+    centreline = tg.build_centreline(laps)
+    z, source = tg.elevation_profile(centreline)
+
+    assert source == "position_data"
+    assert gradients(z, centreline.spacing).max() <= tg.MAX_GRADIENT + 1e-9
+    bridge = int(np.argmin(np.hypot(*centreline.xy[: len(z) // 4].T)))  # the first pass through the origin
+    around = np.arange(bridge - 60, bridge + 61) % len(z)
+    truth = shape.at(shape.line().nearest(centreline.xy[around]).s)[:, 2] - 5.0
+    assert z[bridge] == pytest.approx(8.0, abs=0.3)
+    assert np.abs(z[around] - truth).max() < 0.3  # no dip anywhere near the bridge
+    below = len(z) // 4 + int(np.argmin(np.hypot(*centreline.xy[len(z) // 4: 3 * len(z) // 4].T)))
+    assert z[below] < 0.3  # the second pass, under the bridge, stays low
+
+
+def test_height_spike_filter_drops_a_single_wrong_height_only():
+    s = np.arange(0.0, 200.0, 20.0)
+    ramp = 0.15 * s  # a real 15 % climb
+    spiked = ramp.copy()
+    spiked[5] -= 6.0  # one sample at the road below
+    slow = np.arange(0.0, 5.0, 0.5)  # a slow car: 0.1 m height noise every 0.5 m
+    wiggle = np.array([0, 0.1, 0, 0.1, 0, 0.1, 0, 0.1, 0, 0.1])
+
+    uneven = np.array([0.0, 23.0, 52.0, 57.0, 88.0, 107.0, 124.0])  # samples bunched together on a steep climb
+
+    assert tg.height_spikes(s, spiked).tolist() == [i == 5 for i in range(len(s))]
+    assert not tg.height_spikes(s, ramp).any()
+    assert not tg.height_spikes(uneven, 0.16 * uneven).any()
+    assert not tg.height_spikes(slow, wiggle).any()
+
+
+def test_gradient_clamp_holds_all_the_way_round_the_loop():
+    heights = np.where(np.arange(400) < 200, 0.0, 10.0)  # two cliffs, one of them across the wrap
+
+    clamped = tg.clamp_gradient(heights, 1.0, 0.2)
+
+    assert gradients(clamped, 1.0).max() <= 0.2 + 1e-9
+    assert clamped.min() == 0.0 and clamped.max() == 10.0  # only as far as needed: the plateaus stay
+
+
+def test_running_mean_never_steepens_a_clamped_profile():
+    rng = np.random.default_rng(7)
+    clamped = tg.clamp_gradient(np.cumsum(rng.normal(0, 0.5, 500)), 1.0, 0.2)
+
+    smoothed = tg.running_mean(clamped, 10)
+
+    assert gradients(smoothed, 1.0).max() <= gradients(clamped, 1.0).max() + 1e-9

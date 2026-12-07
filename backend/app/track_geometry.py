@@ -9,7 +9,13 @@ session is that line, recovered from the session's own laps (design D4):
    cannot make a sample jump to the other branch), and the line moved, metre by metre, by the median signed
    lateral offset of the samples within ±5 m;
 3. the merged points splined and resampled every 1 m again, with index 0 on the start/finish line (the median of
-   the lap-start crossings).
+   the lap-start crossings);
+4. heights from the same samples' ``z``: one-sample height spikes dropped, then the median per metre, a 50 m
+   running median, a ±20 % gradient clamp and a 20 m running mean. At a crossover bridge (Suzuka) one sample per
+   lap reports the lower road's height; with only three laps that drop fills about 30 m of per-metre medians,
+   more than the running median alone removes, so the spike filter drops it first. Medians keep the steps of
+   the source's 0.1 m heights, which the clamp would turn into short 20 % ramps; the mean smooths them, and an
+   average of neighbouring points can never be steeper than the steepest of them, so the clamp still holds.
 
 Units are metres and seconds in the timing feed's frame (right-handed, ``z`` up). Callers convert from the
 source's decimetres before calling. Lateral offsets are positive to the left of the direction of travel.
@@ -34,6 +40,12 @@ WINDOW_MARGIN_M = 30.0
 DEFAULT_WINDOW_AHEAD_M = 250.0  # when no sample times are given
 MIN_LAP_SAMPLES = 20  # fewer samples inside the lap window cannot describe a lap
 MAX_CROSSING_GAP_S = 1.0  # a lap-start crossing needs samples this close on both sides of it
+ELEVATION_WINDOW_M = 10.0  # samples within ±10 m of a centreline metre set its height
+ELEVATION_SMOOTHING_M = 50.0  # running median length
+ELEVATION_MEAN_M = 20.0  # running mean length, after the clamp
+MAX_GRADIENT = 0.20
+MIN_ELEVATION_RANGE_M = 0.05  # less than half the source's 0.1 m step: no usable variation
+MIN_SPIKE_M = 1.0  # a height spike is off its neighbours by more than this (and than 20 % of the spacing)
 
 
 @dataclass(frozen=True)
@@ -329,13 +341,17 @@ def circular_median(values: Sequence[float], length: float) -> float:
 class Centreline:
     """A closed centreline resampled every ``spacing`` metres, starting on the start/finish line.
 
-    ``lap_s`` holds each input lap's samples projected onto it (unwrapped, 0 at the line), in input order.
+    ``laps`` are the laps it was built from (those with enough samples, fastest first). ``lap_s`` and
+    ``lap_offset`` hold their samples projected onto it: unwrapped distance from the line, and signed lateral
+    offset.
     """
 
     xy: np.ndarray
     spacing: float
     length: float
+    laps: tuple[LapSamples, ...]
     lap_s: tuple[np.ndarray, ...]
+    lap_offset: tuple[np.ndarray, ...]
     crossings: int
 
     @property
@@ -364,8 +380,9 @@ def build_centreline(laps: Sequence[LapSamples]) -> Centreline:
         start = float(projections[0].s[np.flatnonzero(fastest.in_lap)[0]] % line.length)
     xy = resample_closed(line.points, line.length / len(line), start)
     spacing = line.length / len(xy)
-    return Centreline(xy=xy, spacing=spacing, length=line.length,
-                      lap_s=tuple(projection.s - start for projection in projections), crossings=len(crossings))
+    return Centreline(xy=xy, spacing=spacing, length=line.length, laps=tuple(laps),
+                      lap_s=tuple(projection.s - start for projection in projections),
+                      lap_offset=tuple(projection.offset for projection in projections), crossings=len(crossings))
 
 
 def _merge(provisional: ClosedLine, laps: Sequence[LapSamples]) -> np.ndarray:
@@ -393,6 +410,96 @@ def _lap_start_crossings(line: ClosedLine, laps: Sequence[LapSamples],
                     and after[0] - moment <= MAX_CROSSING_GAP_S:
                 crossings.append(float(np.interp(moment, lap.t, projection.s)) % line.length)
     return crossings
+
+
+def elevation_profile(centreline: Centreline) -> tuple[np.ndarray, str]:
+    """Heights of the centreline points in metres above the lowest one, and their source.
+
+    From the samples' ``z``: height spikes dropped (``height_spikes``), the median of the samples within ±10 m of
+    each point (gaps interpolated), a 50 m running median, the gradient clamped to ±20 % by forward and backward
+    passes, then a 20 m running mean. The source is ``"position_data"``, or ``"none"`` with every height 0 when
+    the samples carry no ``z`` or it does not vary.
+    """
+    count = len(centreline.xy)
+    s = np.concatenate(centreline.lap_s)
+    z = np.concatenate([lap.xyz[:, 2] for lap in centreline.laps])
+    offset = np.concatenate(centreline.lap_offset)
+    spikes = np.concatenate([height_spikes(lap_s, lap.xyz[:, 2])
+                             for lap_s, lap in zip(centreline.lap_s, centreline.laps)])
+    keep = np.isfinite(z) & (np.abs(offset) <= MAX_OFFSET_M) & ~spikes
+    if not keep.any():
+        return np.zeros(count), "none"
+    per_point = fill_circular(window_medians(s[keep], z[keep], centreline.length, count, ELEVATION_WINDOW_M))
+    smoothed = running_median(per_point, max(1, int(round(ELEVATION_SMOOTHING_M / centreline.spacing / 2))))
+    heights = clamp_gradient(smoothed, centreline.spacing, MAX_GRADIENT)
+    heights = running_mean(heights, max(1, int(round(ELEVATION_MEAN_M / centreline.spacing / 2))))
+    heights = heights - heights.min()
+    if heights.max() < MIN_ELEVATION_RANGE_M:
+        return np.zeros(count), "none"
+    return heights, "position_data"
+
+
+def height_spikes(s: np.ndarray, z: np.ndarray) -> np.ndarray:
+    """Samples of one lap whose height is off the median of the two samples before and the two after it by more
+    than ``MIN_SPIKE_M`` and more than ``MAX_GRADIENT`` times the mean distance to its two adjacent samples.
+
+    The median ignores one wrong neighbour, so only the wrong sample itself stands out. On a straight slope
+    below 20 % the median is off by less than that limit however unevenly the samples are spaced, and real
+    gradients stay below about 16 %, so a sample beyond it is a single wrong height, such as the road below a
+    bridge. The first and last two samples (in the padding around the lap) are never flagged.
+    """
+    s, z = np.asarray(s, dtype=float), np.asarray(z, dtype=float)
+    spikes = np.zeros(len(z), dtype=bool)
+    valid = np.flatnonzero(np.isfinite(z))
+    if len(valid) < 5:
+        return spikes
+    middle = valid[2:-2]
+    neighbours = np.stack([valid[:-4], valid[1:-3], valid[3:-1], valid[4:]])
+    reference = np.median(z[neighbours], axis=0)
+    spacing = np.abs(s[valid[3:-1]] - s[valid[1:-3]]) / 2
+    spikes[middle] = np.abs(z[middle] - reference) > np.maximum(MIN_SPIKE_M, MAX_GRADIENT * spacing)
+    return spikes
+
+
+def running_median(values: np.ndarray, half_width: int) -> np.ndarray:
+    """Median over ``2 * half_width + 1`` points centred on each point of a loop."""
+    values = np.asarray(values, dtype=float)
+    if half_width < 1 or len(values) <= 2 * half_width:
+        return values.copy()
+    padded = np.concatenate([values[-half_width:], values, values[:half_width]])
+    return np.median(np.lib.stride_tricks.sliding_window_view(padded, 2 * half_width + 1), axis=1)
+
+
+def running_mean(values: np.ndarray, half_width: int) -> np.ndarray:
+    """Mean over ``2 * half_width + 1`` points centred on each point of a loop."""
+    values = np.asarray(values, dtype=float)
+    if half_width < 1 or len(values) <= 2 * half_width:
+        return values.copy()
+    padded = np.concatenate([values[-half_width:], values, values[:half_width]])
+    totals = np.cumsum(np.concatenate([[0.0], padded]))
+    return (totals[2 * half_width + 1:] - totals[:-2 * half_width - 1]) / (2 * half_width + 1)
+
+
+def clamp_gradient(values: np.ndarray, spacing: float, max_gradient: float, rounds: int = 20) -> np.ndarray:
+    """Limit the change between neighbouring points of a loop to ``max_gradient * spacing``.
+
+    A forward pass then a backward pass, each moving a point only as far as needed to sit within reach of the
+    neighbour it has just been compared with. The loop's closing pair can need another round.
+    """
+    heights = [float(value) for value in values]
+    count = len(heights)
+    step = max_gradient * spacing
+    for _ in range(rounds):
+        for index in range(count):
+            previous = heights[index - 1]
+            heights[index] = min(max(heights[index], previous - step), previous + step)
+        for index in range(count - 1, -1, -1):
+            following = heights[(index + 1) % count]
+            heights[index] = min(max(heights[index], following - step), following + step)
+        result = np.array(heights)
+        if np.abs(np.diff(np.append(result, result[0]))).max() <= step + 1e-9:
+            return result
+    return np.array(heights)
 
 
 def share_within(line: ClosedLine, points: np.ndarray, tolerance: float) -> float:

@@ -18,7 +18,7 @@ from typing import Any
 import numpy as np
 
 from . import openf1
-from .track_geometry import MIN_LAP_SAMPLES, Centreline, LapSamples, build_centreline
+from .track_geometry import MIN_LAP_SAMPLES, Centreline, LapSamples, build_centreline, elevation_profile
 
 LAPS_FOR_TRACK = 3
 LAP_PADDING = timedelta(seconds=2)  # the same window the lap traces use, so the responses are shared
@@ -42,6 +42,8 @@ class SourceLap:
 class TrackGeometry:
     centreline: Centreline
     laps: tuple[SourceLap, ...]  # the laps the centreline was built from, fastest first
+    z: np.ndarray  # metres above the lowest centreline point
+    elevation_source: str  # "position_data" or "none"
 
 
 def clean_laps(laps: list[dict], pits: list[dict]) -> list[SourceLap]:
@@ -136,8 +138,10 @@ def build_geometry(session: openf1.OpenF1Session, client: openf1.OpenF1Client | 
         raise openf1.NotFoundError(
             f"The {_label(session)} has no position data to build the track from: OpenF1 has no position samples "
             f"(at least {MIN_LAP_SAMPLES} per lap) for its fastest clean laps.")
-    return TrackGeometry(centreline=build_centreline([samples for _, samples in usable]),
-                         laps=tuple(lap for lap, _ in usable))
+    centreline = build_centreline([samples for _, samples in usable])
+    z, elevation_source = elevation_profile(centreline)
+    return TrackGeometry(centreline=centreline, laps=tuple(lap for lap, _ in usable), z=z,
+                         elevation_source=elevation_source)
 
 
 def _label(session: openf1.OpenF1Session) -> str:
