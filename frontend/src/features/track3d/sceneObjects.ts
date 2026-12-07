@@ -62,7 +62,8 @@ export function labelTexture(text: string): { texture: CanvasTexture; aspect: nu
   if (context) {
     context.fillStyle = 'rgba(11, 13, 16, 0.78)';
     context.beginPath();
-    context.roundRect(2, 2, width - 4, height - 4, 10);
+    // roundRect is missing from older browsers; a square box is fine there.
+    if (typeof context.roundRect === 'function') context.roundRect(2, 2, width - 4, height - 4, 10); else context.rect(2, 2, width - 4, height - 4);
     context.fill();
     context.strokeStyle = 'rgba(255, 255, 255, 0.5)';
     context.lineWidth = 2;
