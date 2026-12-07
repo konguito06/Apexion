@@ -18,7 +18,7 @@ export function CornerLabels({ corners }: CornerLabelsProps) {
 
   return <group name="corner-labels">
     {labels.map(label => <sprite key={label.key} position={label.position} scale={[LABEL_SCREEN_HEIGHT * label.aspect, LABEL_SCREEN_HEIGHT, 1]} renderOrder={10}>
-      <spriteMaterial map={label.texture} sizeAttenuation={false} transparent depthWrite={false}/>
+      <spriteMaterial map={label.texture} sizeAttenuation={false} transparent depthWrite={false} fog={false}/>
     </sprite>)}
   </group>;
 }
