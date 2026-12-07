@@ -4,8 +4,11 @@ This module does the fetching and caching; the logic is in ``lap_catalogue`` (la
 distance) and ``driving_events`` (braking and throttle points), all pure.
 
 A catalogue costs four OpenF1 requests per session (``/drivers``, ``/laps``, ``/race_control`` and ``/pit``, all
-drivers at once; ``/laps`` and ``/pit`` are shared with the track build). All of them go through the shared OpenF1
-client, so they are rate-limited and cached like every other OpenF1 request.
+drivers at once; ``/laps`` and ``/pit`` are shared with the track build). A lap trace adds two: ``/location`` and
+``/car_data`` for one driver over the lap window ±2 s, with the same filter the track build uses, so a lap the
+track was built from costs one. All of them go through the shared OpenF1 client, so they are rate-limited and
+cached like every other OpenF1 request. A trace's distances and corners come from the session's track, through
+the track module's own cached builder.
 
 Caching follows the track's pattern: the payload of a finished session is written next to the session's track,
 under ``backend/.cache/track/<year>/<event-slug>/<session>/lap-traces/`` (temporary file, then ``os.replace``), and
@@ -20,8 +23,8 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import openf1, track
-from .lap_catalogue import Catalogue, build_catalogue
+from . import lap_samples, openf1, track
+from .lap_catalogue import Catalogue, Lap, build_catalogue
 
 CACHE_SCHEMA = 1  # bump when a payload changes, so old files are ignored
 UNWRITTEN_TTL_SECONDS = 600.0
@@ -83,6 +86,89 @@ def session_catalogue_payload(year: int, event: str, session: str | None, resolv
     return payload
 
 
+def traceable_lap(catalogue: Catalogue, code: str, number: int, resolved: openf1.OpenF1Session) -> Lap:
+    """The catalogue's lap, or ``openf1.NotFoundError`` for an unknown driver, a lap not driven or an incomplete lap."""
+    driver = catalogue.driver(code)
+    label = _label(resolved)
+    if driver is None:
+        raise openf1.NotFoundError(f"There is no driver '{code}' in the {label}.")
+    lap = catalogue.lap(driver.code, number)
+    if lap is None:
+        raise openf1.NotFoundError(f"{driver.code} did not drive lap {number} in the {label}.")
+    if lap.incomplete:
+        missing = "start" if lap.date_start is None else "end"
+        raise openf1.NotFoundError(f"Lap {number} of {driver.code} has no {missing} time, so it cannot be traced.")
+    return lap
+
+
+def source_lap(lap: Lap) -> track.SourceLap:
+    """The lap as the track module describes laps, so its ``/location`` request is the one the track build makes."""
+    duration = lap.lap_time_s if lap.lap_time_s is not None else lap.window_s
+    return track.SourceLap(lap.driver_number, lap.lap, duration, lap.date_start)
+
+
+def lap_trace(year: int, event: str, session: str | None, resolved: openf1.OpenF1Session, code: str, number: int,
+              client: openf1.OpenF1Client | None = None, multiviewer: openf1.OpenF1Client | None = None) -> dict:
+    """One lap's trace payload (apart from ``provider`` and OpenF1's sentence in ``data_source``).
+
+    Raises ``openf1.NotFoundError`` for an unknown driver, a lap not driven, an incomplete lap, a lap without
+    position or car samples, or a session without a track; ``openf1.OpenF1Error`` when OpenF1 fails.
+    """
+    client = client or openf1.default_client()
+    lap = traceable_lap(session_catalogue(resolved, client), code, number, resolved)
+    source = source_lap(lap)
+    params = track.location_params(lap.driver_number, *track.lap_window(source))
+    location = _rows(client.session_get(resolved, "location", params), "location")
+    car_rows = _rows(client.session_get(resolved, "car_data", params), "car_data")
+    samples = track.parse_location(location, source)
+    t0 = source.date_start.timestamp()
+    car = lap_samples.car_samples(car_rows, t0)
+    if not samples.in_lap.any():
+        raise openf1.NotFoundError(f"OpenF1 has no position data for lap {number} of {lap.driver}.")
+    if not any(0 <= sample["t_s"] <= source.lap_duration for sample in car):
+        raise openf1.NotFoundError(f"OpenF1 has no car data for lap {number} of {lap.driver}.")
+    geometry = track.cached_track(year, event, session) or track.session_track(year, event, session, resolved,
+                                                                               client, multiviewer)
+    line = lap_samples.TrackLine.from_payload(geometry)
+    positions = lap_samples.process_positions(samples, line, pit_lap=lap.has("pit_in") or lap.has("pit_out"))
+    if not ((positions.t >= samples.t_start) & (positions.t <= samples.t_end)).any():
+        raise openf1.NotFoundError(f"OpenF1 has no usable position data for lap {number} of {lap.driver}: every "
+                                   "sample in the lap was a glitch.")
+    channels = lap_samples.channels(car)
+    return {
+        "year": resolved.year,
+        "event": resolved.meeting_name,
+        "session": resolved.session_name,
+        "driver": lap.driver,
+        "lap": lap.lap,
+        "lap_time_s": lap.lap_time_s,
+        "sector_times_s": list(lap.sector_times_s),
+        "labels": list(lap.labels),
+        "position": position_samples(positions, t0),
+        "car": car,
+        "channels": channels,
+        "sample_interval_s": {"position": lap_samples.median_interval(positions.t),
+                              "car": lap_samples.median_interval([sample["t_s"] for sample in car])},
+        "notes": lap_samples.notes(positions, channels),
+        "data_source": trace_data_source(lap),
+    }
+
+
+def position_samples(positions: lap_samples.Positions, t0: float) -> list[dict]:
+    return [{"t_s": round(float(t) - t0, 3), "x": round(float(x), 2), "y": round(float(y), 2),
+             "z": round(float(z), 2) if z == z else None, "distance_m": round(float(distance), 2),
+             "pit_lane": bool(pit_lane)}
+            for t, (x, y, z), distance, pit_lane in zip(positions.t, positions.xyz, positions.distance,
+                                                         positions.pit_lane)]
+
+
+def trace_data_source(lap: Lap) -> str:
+    return (f"Position and car samples of car {lap.driver_number} from /location and /car_data over the lap window "
+            "±2 s, as the source sent them: converted to metres, seconds and an on/off brake, not resampled or "
+            "smoothed. distance_m is measured along the session's reconstructed track centreline (see /track) by "
+            "projecting each position sample onto it; heights share the track's datum.")
+
+
 # Cache ---------------------------------------------------------------------------------------------------------
 
 
@@ -120,6 +206,10 @@ def _store(key: tuple, path: Path, payload: dict, final: bool, ttl: float | None
         for stale in [stale for stale, (expires, _) in _memory.items() if expires <= now]:
             del _memory[stale]
         _memory[key] = (now + ttl, payload)
+
+
+def _label(session: openf1.OpenF1Session) -> str:
+    return " ".join(str(part) for part in (session.meeting_name, session.year, session.session_name) if part)
 
 
 def _rows(data: Any, endpoint: str) -> list[dict]:
