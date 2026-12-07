@@ -31,7 +31,7 @@
 
 ## 4. Lap traces
 
-- [ ] 4.1 Build the lap catalogue:
+- [x] 4.1 Build the lap catalogue:
   - drivers with team colours;
   - laps with times, sectors and lap windows;
   - qualifying phase;

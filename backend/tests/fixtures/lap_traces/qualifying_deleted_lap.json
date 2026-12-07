@@ -1,0 +1,372 @@
+{
+ "_source": "Synthetic qualifying in OpenF1's shape (session 10002, Japanese Grand Prix 2025): drivers trimmed from the real /drivers response, laps, race control messages and pit stops written for the tests. NOR's lap 2 (the quickest time) is deleted by lap number, PIA's lap 2 by its time only; a red flag in Q2 from 06:30:00 to the resume message at 06:30:30; VER's in-lap 4 has no time and his next lap starts in Q2.",
+ "drivers": [
+  {
+   "driver_number": 1,
+   "name_acronym": "VER",
+   "first_name": "Max",
+   "last_name": "Verstappen",
+   "full_name": "Max VERSTAPPEN",
+   "broadcast_name": "M VERSTAPPEN",
+   "team_name": "Red Bull Racing",
+   "team_colour": "3671C6"
+  },
+  {
+   "driver_number": 4,
+   "name_acronym": "NOR",
+   "first_name": "Lando",
+   "last_name": "Norris",
+   "full_name": "Lando NORRIS",
+   "broadcast_name": "L NORRIS",
+   "team_name": "McLaren",
+   "team_colour": "FF8000"
+  },
+  {
+   "driver_number": 81,
+   "name_acronym": "PIA",
+   "first_name": "Oscar",
+   "last_name": "Piastri",
+   "full_name": "Oscar PIASTRI",
+   "broadcast_name": "O PIASTRI",
+   "team_name": "McLaren",
+   "team_colour": "FF8000"
+  }
+ ],
+ "laps": [
+  {
+   "session_key": 10002,
+   "driver_number": 1,
+   "lap_number": 1,
+   "date_start": "2025-04-05T06:01:00.000Z",
+   "lap_duration": 110.0,
+   "duration_sector_1": 38.5,
+   "duration_sector_2": 44.0,
+   "duration_sector_3": 27.5,
+   "is_pit_out_lap": true
+  },
+  {
+   "session_key": 10002,
+   "driver_number": 1,
+   "lap_number": 2,
+   "date_start": "2025-04-05T06:02:50.000Z",
+   "lap_duration": 87.5,
+   "duration_sector_1": 30.625,
+   "duration_sector_2": 35.0,
+   "duration_sector_3": 21.875,
+   "is_pit_out_lap": false
+  },
+  {
+   "session_key": 10002,
+   "driver_number": 1,
+   "lap_number": 3,
+   "date_start": "2025-04-05T06:04:17.500Z",
+   "lap_duration": 98.0,
+   "duration_sector_1": 34.3,
+   "duration_sector_2": 39.2,
+   "duration_sector_3": 24.5,
+   "is_pit_out_lap": false
+  },
+  {
+   "session_key": 10002,
+   "driver_number": 1,
+   "lap_number": 4,
+   "date_start": "2025-04-05T06:05:55.500Z",
+   "lap_duration": null,
+   "duration_sector_1": null,
+   "duration_sector_2": null,
+   "duration_sector_3": null,
+   "is_pit_out_lap": false
+  },
+  {
+   "session_key": 10002,
+   "driver_number": 1,
+   "lap_number": 5,
+   "date_start": "2025-04-05T06:26:00.000Z",
+   "lap_duration": 109.0,
+   "duration_sector_1": 38.15,
+   "duration_sector_2": 43.6,
+   "duration_sector_3": 27.25,
+   "is_pit_out_lap": true
+  },
+  {
+   "session_key": 10002,
+   "driver_number": 1,
+   "lap_number": 6,
+   "date_start": "2025-04-05T06:27:49.000Z",
+   "lap_duration": 87.2,
+   "duration_sector_1": 30.52,
+   "duration_sector_2": 34.88,
+   "duration_sector_3": 21.8,
+   "is_pit_out_lap": false
+  },
+  {
+   "session_key": 10002,
+   "driver_number": 1,
+   "lap_number": 7,
+   "date_start": "2025-04-05T06:29:16.200Z",
+   "lap_duration": 99.0,
+   "duration_sector_1": 34.65,
+   "duration_sector_2": 39.6,
+   "duration_sector_3": 24.75,
+   "is_pit_out_lap": false
+  },
+  {
+   "session_key": 10002,
+   "driver_number": 4,
+   "lap_number": 1,
+   "date_start": "2025-04-05T06:01:15.000Z",
+   "lap_duration": 108.0,
+   "duration_sector_1": 37.8,
+   "duration_sector_2": 43.2,
+   "duration_sector_3": 27.0,
+   "is_pit_out_lap": true
+  },
+  {
+   "session_key": 10002,
+   "driver_number": 4,
+   "lap_number": 2,
+   "date_start": "2025-04-05T06:03:03.000Z",
+   "lap_duration": 86.9,
+   "duration_sector_1": 30.415,
+   "duration_sector_2": 34.76,
+   "duration_sector_3": 21.725,
+   "is_pit_out_lap": false
+  },
+  {
+   "session_key": 10002,
+   "driver_number": 4,
+   "lap_number": 3,
+   "date_start": "2025-04-05T06:04:29.900Z",
+   "lap_duration": 97.0,
+   "duration_sector_1": 33.95,
+   "duration_sector_2": 38.8,
+   "duration_sector_3": 24.25,
+   "is_pit_out_lap": false
+  },
+  {
+   "session_key": 10002,
+   "driver_number": 4,
+   "lap_number": 4,
+   "date_start": "2025-04-05T06:26:15.000Z",
+   "lap_duration": 107.0,
+   "duration_sector_1": 37.45,
+   "duration_sector_2": 42.8,
+   "duration_sector_3": 26.75,
+   "is_pit_out_lap": true
+  },
+  {
+   "session_key": 10002,
+   "driver_number": 4,
+   "lap_number": 5,
+   "date_start": "2025-04-05T06:28:02.000Z",
+   "lap_duration": 87.3,
+   "duration_sector_1": 30.555,
+   "duration_sector_2": 34.92,
+   "duration_sector_3": 21.825,
+   "is_pit_out_lap": false
+  },
+  {
+   "session_key": 10002,
+   "driver_number": 4,
+   "lap_number": 6,
+   "date_start": "2025-04-05T06:29:29.300Z",
+   "lap_duration": 96.0,
+   "duration_sector_1": 33.6,
+   "duration_sector_2": 38.4,
+   "duration_sector_3": 24.0,
+   "is_pit_out_lap": false
+  },
+  {
+   "session_key": 10002,
+   "driver_number": 81,
+   "lap_number": 1,
+   "date_start": "2025-04-05T06:01:30.000Z",
+   "lap_duration": 112.0,
+   "duration_sector_1": 39.2,
+   "duration_sector_2": 44.8,
+   "duration_sector_3": 28.0,
+   "is_pit_out_lap": true
+  },
+  {
+   "session_key": 10002,
+   "driver_number": 81,
+   "lap_number": 2,
+   "date_start": "2025-04-05T06:03:22.000Z",
+   "lap_duration": 87.8,
+   "duration_sector_1": 30.73,
+   "duration_sector_2": 35.12,
+   "duration_sector_3": 21.95,
+   "is_pit_out_lap": false
+  },
+  {
+   "session_key": 10002,
+   "driver_number": 81,
+   "lap_number": 3,
+   "date_start": "2025-04-05T06:04:49.800Z",
+   "lap_duration": 96.0,
+   "duration_sector_1": 33.6,
+   "duration_sector_2": 38.4,
+   "duration_sector_3": 24.0,
+   "is_pit_out_lap": false
+  },
+  {
+   "session_key": 10002,
+   "driver_number": 81,
+   "lap_number": 4,
+   "date_start": "2025-04-05T06:26:30.000Z",
+   "lap_duration": 110.0,
+   "duration_sector_1": 38.5,
+   "duration_sector_2": 44.0,
+   "duration_sector_3": 27.5,
+   "is_pit_out_lap": true
+  },
+  {
+   "session_key": 10002,
+   "driver_number": 81,
+   "lap_number": 5,
+   "date_start": "2025-04-05T06:28:20.000Z",
+   "lap_duration": 87.6,
+   "duration_sector_1": 30.66,
+   "duration_sector_2": 35.04,
+   "duration_sector_3": 21.9,
+   "is_pit_out_lap": false
+  },
+  {
+   "session_key": 10002,
+   "driver_number": 81,
+   "lap_number": 6,
+   "date_start": "2025-04-05T06:29:47.600Z",
+   "lap_duration": 94.0,
+   "duration_sector_1": 32.9,
+   "duration_sector_2": 37.6,
+   "duration_sector_3": 23.5,
+   "is_pit_out_lap": false
+  }
+ ],
+ "race_control": [
+  {
+   "date": "2025-04-05T06:00:00.000Z",
+   "category": "Flag",
+   "flag": "GREEN",
+   "scope": "Track",
+   "message": "GREEN LIGHT - PIT EXIT OPEN",
+   "qualifying_phase": 1,
+   "session_key": 10002,
+   "driver_number": null,
+   "lap_number": null,
+   "sector": null
+  },
+  {
+   "date": "2025-04-05T06:04:40.000Z",
+   "category": "Other",
+   "flag": null,
+   "scope": "Driver",
+   "driver_number": 4,
+   "message": "CAR 4 (NOR) TIME 1:26.900 DELETED - TRACK LIMITS AT TURN 8 LAP 2 06:04:40",
+   "qualifying_phase": 1,
+   "session_key": 10002,
+   "lap_number": null,
+   "sector": null
+  },
+  {
+   "date": "2025-04-05T06:05:00.000Z",
+   "category": "Other",
+   "flag": null,
+   "scope": "Driver",
+   "driver_number": 81,
+   "message": "CAR 81 (PIA) TIME 1:27.800 DELETED - TRACK LIMITS AT TURN 1",
+   "qualifying_phase": 1,
+   "session_key": 10002,
+   "lap_number": null,
+   "sector": null
+  },
+  {
+   "date": "2025-04-05T06:18:00.000Z",
+   "category": "Flag",
+   "flag": "CHEQUERED",
+   "scope": "Track",
+   "message": "CHEQUERED FLAG",
+   "qualifying_phase": 1,
+   "session_key": 10002,
+   "driver_number": null,
+   "lap_number": null,
+   "sector": null
+  },
+  {
+   "date": "2025-04-05T06:25:00.000Z",
+   "category": "Flag",
+   "flag": "GREEN",
+   "scope": "Track",
+   "message": "GREEN LIGHT - PIT EXIT OPEN",
+   "qualifying_phase": 2,
+   "session_key": 10002,
+   "driver_number": null,
+   "lap_number": null,
+   "sector": null
+  },
+  {
+   "date": "2025-04-05T06:30:00.000Z",
+   "category": "Flag",
+   "flag": "RED",
+   "scope": "Track",
+   "message": "RED FLAG",
+   "qualifying_phase": 2,
+   "session_key": 10002,
+   "driver_number": null,
+   "lap_number": null,
+   "sector": null
+  },
+  {
+   "date": "2025-04-05T06:30:30.000Z",
+   "category": "Other",
+   "flag": null,
+   "scope": "Track",
+   "message": "SESSION WILL RESUME AT 06:40",
+   "qualifying_phase": 2,
+   "session_key": 10002,
+   "driver_number": null,
+   "lap_number": null,
+   "sector": null
+  },
+  {
+   "date": "2025-04-05T06:40:00.000Z",
+   "category": "Flag",
+   "flag": "GREEN",
+   "scope": "Track",
+   "message": "GREEN LIGHT - PIT EXIT OPEN",
+   "qualifying_phase": 2,
+   "session_key": 10002,
+   "driver_number": null,
+   "lap_number": null,
+   "sector": null
+  },
+  {
+   "date": "2025-04-05T06:43:00.000Z",
+   "category": "Flag",
+   "flag": "GREEN",
+   "scope": "Track",
+   "message": "GREEN LIGHT - PIT EXIT OPEN",
+   "qualifying_phase": 3,
+   "session_key": 10002,
+   "driver_number": null,
+   "lap_number": null,
+   "sector": null
+  }
+ ],
+ "pit": [
+  {
+   "session_key": 10002,
+   "date": "2025-04-05T06:07:30.000Z",
+   "driver_number": 1,
+   "lap_number": 4,
+   "pit_duration": null
+  },
+  {
+   "session_key": 10002,
+   "date": "2025-04-05T06:31:00.000Z",
+   "driver_number": 4,
+   "lap_number": 6,
+   "pit_duration": null
+  }
+ ]
+}
