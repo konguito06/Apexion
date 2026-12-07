@@ -38,15 +38,15 @@ Errors: 422 and 404 as in session resolution, and 503 when OpenF1 fails.
 ### Requirement: Lap trace
 The API SHALL expose `GET /api/sessions/{year}/{event}/lap-traces/{driver}/{lap}?session=<name>`, where `driver` is the driver code (for example `NOR`). It SHALL respond 200 with:
 - `driver`, `lap`, `lap_time_s`, `sector_times_s` and `labels`
-- `position`: source samples, each with `t_s` (seconds from the lap start), `x`, `y` and `z` (metres, in the track geometry's frame) and `distance_m`
-- `car`: source samples, each with `t_s`, `speed_kph`, `gear`, `throttle_pct`, `brake` (0 or 1), `rpm` and `drs` (null when not published)
+- `position`: source samples, each with `t_s` (seconds from the lap start), `x`, `y` and `z` (metres, in the track geometry's frame), `distance_m` and `pit_lane` (true for a sample in the pit lane, see Source samples only)
+- `car`: source samples, each with `t_s`, `speed_kph`, `gear`, `throttle_pct`, `brake` (1 when the source value is above 0, else 0), `rpm` and `drs` (null when not published)
 - `channels`: each with `name`, `unit` and `available`
 - `events` and `detection_rules` (see Driving events)
 - `sample_interval_s`: the median interval between position samples and between car samples
 - `notes`: plain-language data limitations
 - `provider` and `data_source`
 
-The samples SHALL cover from 2 s before the lap start to 2 s after its end, so that both ends can be interpolated. `distance_m` SHALL be measured along the track centreline from the start/finish line. It SHALL never decrease within a response, and it SHALL be negative before the line.
+The samples SHALL cover from 2 s before the lap start to 2 s after its end, so that both ends can be interpolated. `distance_m` SHALL be measured along the track centreline from the start/finish line, by projecting each position sample onto it. It SHALL never decrease within a response, including on pit-lane samples, and it SHALL be negative before the line.
 
 Errors:
 - 404 for a driver not in the session, a lap that driver did not drive, or a lap without position or car data;
@@ -66,17 +66,37 @@ Errors:
 - **THEN** the API responds 404
 
 ### Requirement: Source samples only
-Samples SHALL be the source's own samples. They are converted to metres, seconds and an on/off brake value, but SHALL NOT be resampled or smoothed. Gaps in the source SHALL stay gaps.
+Samples SHALL be the source's own samples. They are converted to metres, seconds and an on/off brake value (1 when the source value is above 0, else 0), but SHALL NOT be resampled or smoothed. Gaps in the source SHALL stay gaps.
 
-Samples implying a speed above 400 km/h, or lying more than three track widths from the centreline, SHALL be dropped as glitches, and `notes` SHALL state how many were dropped. `notes` SHALL always state that brake is on/off without pressure and that positions arrive about four times per second. A channel whose values are all null SHALL be listed with `available` false, so clients show it as not published rather than as zero or closed.
+Glitches and the pit lane:
+- Position samples implying a speed above 400 km/h SHALL be dropped as glitches.
+- On laps not labelled `pit_in` or `pit_out`, position samples lying more than three track widths from the centreline SHALL also be dropped as glitches.
+- On `pit_in` and `pit_out` laps, such samples SHALL be kept and returned with `pit_lane` true. Every other sample SHALL have `pit_lane` false.
+- `notes` SHALL state how many samples were dropped.
+
+`notes` SHALL always state that:
+- brake is on/off without pressure;
+- positions arrive about four times per second;
+- positions are matched by the timing feed to a single reference line, so racing lines and side-by-side positions are not available;
+- along the track, positions are good to about ±0.1 s, which is several metres at speed.
+
+A channel whose values are all null SHALL be listed with `available` false, so clients show it as not published rather than as zero or closed.
 
 #### Scenario: 2026 DRS
 - **WHEN** a client requests a lap from a 2026 session
 - **THEN** the `drs` channel has `available` false and every `drs` value is null
 
 #### Scenario: Position glitch
-- **WHEN** one position sample lies 200 m away from the track
+- **WHEN** on a lap that is neither a pit-in nor a pit-out lap one position sample lies 200 m away from the track
 - **THEN** that sample is not returned and `notes` says one sample was dropped
+
+#### Scenario: Pit lane
+- **WHEN** a client requests a `pit_in` lap whose last position samples lie 100 m from the centreline in the pit lane
+- **THEN** those samples are returned with `pit_lane` true, and their `distance_m` never decreases
+
+#### Scenario: Brake value above 100
+- **WHEN** the source reports a brake value of 104
+- **THEN** that car sample has `brake` 1
 
 ### Requirement: Driving events
 `events` SHALL list the lap's driving events, ordered by distance. Each event SHALL have:
@@ -87,6 +107,7 @@ Samples implying a speed above 400 km/h, or lying more than three track widths f
 - `uncertainty_m`: the speed in metres per second times the median interval between car samples.
 
 `detection_rules` SHALL describe the thresholds used. The rules are:
+- brake is 1 when the source value is above 0, else 0;
 - `brake_on` when brake changes from 0 to 1 and stays 1 for at least two consecutive car samples;
 - `brake_off` when it returns to 0;
 - `min_speed` at the lowest speed between a `brake_on` and the following `throttle_on`;
@@ -104,5 +125,5 @@ Detection SHALL use the source car samples, never interpolated values. When the 
 - **THEN** no `brake_on` event is recorded for it
 
 #### Scenario: Stated precision
-- **WHEN** a `brake_on` is detected at 320 km/h with car samples about 0.27 s apart
-- **THEN** its `uncertainty_m` is about 24 m
+- **WHEN** a `brake_on` is detected at 320 km/h with car samples about 0.24 s apart
+- **THEN** its `uncertainty_m` is about 21 m
