@@ -5,6 +5,7 @@ from typing import Any
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from . import data, evaluation, f1_account, openf1, race_control, track
@@ -12,6 +13,9 @@ from .simulation import DEFAULT_BASELINE_PACE_SECONDS, DEFAULT_DEGRADATION_SECON
 
 app = FastAPI(title="Apexion API", version="0.1.0", description="Historical F1 data and transparent strategy simulation")
 cors_origins = [origin.strip() for origin in os.getenv("APEXION_CORS_ORIGINS", "").split(",") if origin.strip()]
+# Compress bodies over 1 KB for clients that accept gzip (a track's centreline is several hundred KB of JSON).
+# Added before CORS, so CORS stays the outermost layer and answers preflight requests itself.
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 app.add_middleware(CORSMiddleware, allow_origins=cors_origins, allow_methods=["GET", "POST"], allow_headers=["Content-Type"])
 
 
