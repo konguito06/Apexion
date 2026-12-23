@@ -1,0 +1,179 @@
+{
+ "drivers": [
+  {
+   "number": 1,
+   "code": "VER",
+   "name": "Max Verstappen",
+   "team": "Red Bull Racing",
+   "team_color": "#4781d7"
+  },
+  {
+   "number": 6,
+   "code": "HAD",
+   "name": "Isack Hadjar",
+   "team": "Red Bull Racing",
+   "team_color": "#4781d7"
+  },
+  {
+   "number": 4,
+   "code": "NOR",
+   "name": "Lando Norris",
+   "team": "McLaren",
+   "team_color": "#f47600"
+  },
+  {
+   "number": 16,
+   "code": "LEC",
+   "name": "Charles Leclerc",
+   "team": "Ferrari",
+   "team_color": "#ed1131"
+  }
+ ],
+ "laps": [
+  {
+   "driver": "VER",
+   "lap": 1,
+   "lap_time_s": null,
+   "sector_times_s": [
+    null,
+    null,
+    null
+   ],
+   "qualifying_phase": 1,
+   "labels": [
+    "pit_out"
+   ]
+  },
+  {
+   "driver": "VER",
+   "lap": 12,
+   "lap_time_s": 88.3,
+   "sector_times_s": [
+    26.49,
+    35.32,
+    26.49
+   ],
+   "qualifying_phase": 2,
+   "labels": [
+    "personal_best"
+   ]
+  },
+  {
+   "driver": "VER",
+   "lap": 18,
+   "lap_time_s": 88.1,
+   "sector_times_s": [
+    26.43,
+    35.24,
+    26.43
+   ],
+   "qualifying_phase": 3,
+   "labels": [
+    "fastest",
+    "personal_best"
+   ]
+  },
+  {
+   "driver": "HAD",
+   "lap": 17,
+   "lap_time_s": 88.9,
+   "sector_times_s": [
+    26.67,
+    35.56,
+    26.67
+   ],
+   "qualifying_phase": 3,
+   "labels": [
+    "personal_best"
+   ]
+  },
+  {
+   "driver": "HAD",
+   "lap": 20,
+   "lap_time_s": null,
+   "sector_times_s": [
+    29.0,
+    null,
+    null
+   ],
+   "qualifying_phase": 3,
+   "labels": [
+    "incomplete"
+   ]
+  },
+  {
+   "driver": "NOR",
+   "lap": 15,
+   "lap_time_s": 88.6,
+   "sector_times_s": [
+    26.58,
+    35.44,
+    26.58
+   ],
+   "qualifying_phase": 3,
+   "labels": []
+  },
+  {
+   "driver": "NOR",
+   "lap": 17,
+   "lap_time_s": 88.4,
+   "sector_times_s": [
+    26.52,
+    35.36,
+    26.52
+   ],
+   "qualifying_phase": 3,
+   "labels": [
+    "personal_best"
+   ]
+  },
+  {
+   "driver": "NOR",
+   "lap": 18,
+   "lap_time_s": 95.2,
+   "sector_times_s": [
+    28.56,
+    38.08,
+    28.56
+   ],
+   "qualifying_phase": 3,
+   "labels": [
+    "pit_in"
+   ]
+  },
+  {
+   "driver": "LEC",
+   "lap": 9,
+   "lap_time_s": 87.9,
+   "sector_times_s": [
+    26.37,
+    35.16,
+    26.37
+   ],
+   "qualifying_phase": 2,
+   "labels": [
+    "deleted"
+   ]
+  },
+  {
+   "driver": "LEC",
+   "lap": 16,
+   "lap_time_s": 88.7,
+   "sector_times_s": [
+    26.61,
+    35.48,
+    26.61
+   ],
+   "qualifying_phase": 3,
+   "labels": [
+    "personal_best"
+   ]
+  }
+ ],
+ "fastest": {
+  "driver": "VER",
+  "lap": 18
+ },
+ "provider": "OpenF1",
+ "data_source": "OpenF1 laps, race control and pit data"
+}

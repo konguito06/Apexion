@@ -623,3 +623,26 @@ def test_route_needs_no_f1_account(shared_client, monkeypatch):
 
     assert response.status_code == 200 and response.json()["session_key"] == 10002
     assert all(set(call["headers"]) == {"User-Agent", "Accept"} for call in transport.calls)
+
+
+def test_route_helper_appends_a_builders_own_data_source_to_openf1s(shared_client):
+    from app.main import openf1_response
+
+    shared_client()
+    body = openf1_response(2026, "Las Vegas Grand Prix", "R", lambda resolved: {"data_source": "Built from laps."})
+
+    assert body["data_source"] == f"{openf1.DATA_SOURCE}. Built from laps." and body["provider"] == "OpenF1"
+
+
+def test_route_helper_serves_a_cached_payload_without_resolving_the_session(shared_client):
+    from app.main import openf1_response
+
+    transport = shared_client()
+
+    def build(resolved):
+        raise AssertionError("a cached payload needs no build")
+
+    body = openf1_response(2026, "Las Vegas Grand Prix", "R", build, cached=lambda: {"stored": True})
+
+    assert body["stored"] is True and body["provider"] == "OpenF1"
+    assert transport.calls == []

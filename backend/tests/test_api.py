@@ -174,3 +174,41 @@ def test_strategy_baseline_endpoint_returns_fit_provenance(monkeypatch):
     assert response.status_code == 200
     assert response.json()["baseline_pace_seconds"] == 91.25
     assert response.json()["data_source"] == "FastF1 representative laps"
+
+
+def _long_simulation(headers):
+    return client.post("/api/simulations", headers=headers,
+                       json={"race_laps": 60, "compounds": ["MEDIUM", "HARD"], "pit_laps": [25]})
+
+
+def test_large_responses_are_gzipped_for_clients_that_accept_it():
+    response = _long_simulation({"Accept-Encoding": "gzip"})
+
+    assert response.status_code == 200
+    assert response.headers["content-encoding"] == "gzip"
+    assert int(response.headers["content-length"]) < len(response.content)  # sent compressed, decoded here
+    assert len(response.json()["lap_curve"]) == 60
+
+
+def test_responses_are_not_gzipped_when_the_client_does_not_ask():
+    response = _long_simulation({"Accept-Encoding": "identity"})
+
+    assert response.status_code == 200 and "content-encoding" not in response.headers
+
+
+def test_tiny_responses_are_not_gzipped():
+    response = client.get("/api/health", headers={"Accept-Encoding": "gzip"})
+
+    assert response.status_code == 200 and len(response.content) < 1000
+    assert "content-encoding" not in response.headers
+
+
+def test_cors_stays_the_outermost_middleware_and_answers_preflights_itself():
+    from fastapi.middleware.cors import CORSMiddleware
+    from fastapi.middleware.gzip import GZipMiddleware
+
+    assert [middleware.cls for middleware in app.user_middleware] == [CORSMiddleware, GZipMiddleware]
+    preflight = client.options("/api/health", headers={"Origin": "https://elsewhere.example",
+                                                       "Access-Control-Request-Method": "GET",
+                                                       "Accept-Encoding": "gzip"})
+    assert preflight.status_code == 400 and preflight.text == "Disallowed CORS origin"  # no origins allowed by default
