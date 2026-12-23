@@ -73,15 +73,15 @@
 
 ## 7. Cars and motion
 
-- [ ] 7.1 Write the placement helpers:
+- [x] 7.1 Write the placement helpers:
   - distance at a given time, and the car's place at `centreline(distance)` with no lateral offset;
   - time at a given distance (binary search);
   - the hide rule: "no data" when the nearest position sample is more than 1.0 s away (so only inside gaps longer than 2 s), and "in pit lane" when it has `pit_lane` true;
   - heading from the tangent, channel values at a given time, and the 6 m overlap check.
 
   Vitest for lap wrap, a 1.5 s gap (shown) and a 3 s gap (hidden in the middle), a pit-lane sample, two cars 3 m apart, negative distance at a standing start, and the distance-mode inversion.
-- [ ] 7.2 Add the stand-in car (primitives, team colour, driver and lap label) driven by the helpers. Hide it with "no data" in long gaps and "in pit lane" on pit-lane samples, and draw cars within 6 m of each other semi-transparent.
-- [ ] 7.3 Add wheel spin from speed and front-wheel steering from curvature, clamped to ±20 ° and labelled as decoration. Vitest for the angle helpers.
+- [x] 7.2 Add the stand-in car (primitives, team colour, driver and lap label) driven by the helpers. Hide it with "no data" in long gaps and "in pit lane" on pit-lane samples, and draw cars within 6 m of each other semi-transparent.
+- [x] 7.3 Add wheel spin from speed and front-wheel steering from curvature, clamped to ±20 ° and labelled as decoration. Vitest for the angle helpers.
 - [ ] 7.4 Choose the free car model. Check that its licence allows a public, non-commercial website with credit, that it has no branding, and that it has a separate body-paint material and separate wheels. Record the model, author and licence in design.md. If none qualifies, stop and ask before using the paid model.
 - [ ] 7.5 Prepare the model with `gltf-transform` (at most 100k triangles, 2K WebP textures, meshopt, 5 MB or less) under `frontend/public/models/`. Load it in the section and paint each car's body. Keep the stand-in while loading, if loading fails, and on phones.
 
