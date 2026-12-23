@@ -74,6 +74,24 @@ cd backend && .venv/bin/python -m app.evaluation --years 2022 2023 2024 --max-ev
 - Upstream FastF1 errors are expected (some sessions need an F1 account). Surface them as messages and don't work around them.
 - Config env vars: `APEXION_CORS_ORIGINS` (backend allowlist, empty by default because local dev and Compose are same-origin), `VITE_API_URL` (build-time, only for a separately hosted API), and `F1_USERNAME`/`F1_PASSWORD` (optional; in-app sign-in is now the primary path).
 
+## To do: finish and merge 3D Track
+
+Status on 2026-12-23. Delete this section once the work is in `main`.
+
+PRs #3 to #7 (OpenF1 client, track geometry, 3D Track page) were merged into each other's branches, not into `develop`, so neither `develop` nor `main` has them. All of them merge cleanly on top of `develop`, and lint, typecheck, tests and build pass on the result. It isn't ready for `main`: the 3D circuit draws, but the page shows "Not Found" with no laps or cars, because the backend has no `/lap-traces` endpoints. The frontend tests miss this because they use fixture data.
+
+The combined work is on the branch `feat/track3d-integration`, made from `develop` by merging `origin/chore/project-setup`, `origin/feat/openf1-client` and `origin/feat/track3d-scene`, in that order.
+
+1. [ ] Ask Francisco whether they have already started on the lap traces.
+2. [ ] Continue from `feat/track3d-integration`.
+3. [ ] Build section 4 (4.1 to 4.5) of `openspec/changes/add-3d-lap-compare/tasks.md`. Use the copy on that branch; the one on `main` is older. The spec is `specs/lap-traces/spec.md` in the same change. It needs:
+   - `GET /api/sessions/{year}/{event}/lap-traces` (lap catalogue);
+   - `GET /api/sessions/{year}/{event}/lap-traces/{driver}/{lap}` (one lap's trace).
+4. [ ] Run `npm run check`, then open 3D Track in a browser with real data and confirm that the lap picker fills and the cars appear on the track. Suzuka 2025 qualifying and Melbourne 2026 race already return a track.
+5. [ ] Open a pull request to `develop`, then one from `develop` to `main`. Check that each pull request's base branch is right before merging.
+
+Still open after that, in the same `tasks.md`: the car model (7.4, 7.5), playback and cameras (8), the live panel and markers (9), and handoff, quality and docs (10). Decide whether 3D Track goes to `main` before these are done or stays out of the menu until then.
+
 ## Git workflow
 
 - **Every commit follows [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/):** `<type>(<scope>): <description>`, for example `feat(openf1): add rate-limited client with disk cache`.
