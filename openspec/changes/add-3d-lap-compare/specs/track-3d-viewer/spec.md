@@ -66,17 +66,38 @@ Further behaviour:
 
 ### Requirement: Car motion without invented data
 Cars SHALL move smoothly at display frame rate between source samples, following the track's curve instead of cutting across bends, and pointing in the direction of travel.
-- When a car's nearest position sample is more than 1.0 s away, the car SHALL be hidden and labelled "no data" for that time, rather than placed at an invented position.
+- Each car SHALL be placed on the track centreline at its interpolated distance along the lap, with no sideways offset, and its heading SHALL follow the centreline's tangent there. The source has no side-to-side position, so none SHALL be shown.
+- A car SHALL be hidden and labelled "no data" only when its nearest position sample is more than 1.0 s away, which happens only inside gaps longer than 2 s. It SHALL NOT be placed at an invented position.
+- When a car's nearest position sample has `pit_lane` true, the car SHALL be hidden and labelled "in pit lane". The viewer SHALL NOT draw pit-lane geometry.
 - Wheels SHALL spin at a rate derived from the measured speed.
 - Front wheels SHALL turn according to the curvature of the track at the car's position. The viewer SHALL describe this steering as decoration, not measured data.
 
 #### Scenario: Through a hairpin
 - **WHEN** a car drives through a hairpin between two position samples
-- **THEN** it follows the bend on the track surface rather than cutting across it
+- **THEN** it follows the bend on the track centreline rather than cutting across it
 
 #### Scenario: Data gap
 - **WHEN** a car's position samples have a 3-second gap
 - **THEN** during the part of the gap more than 1.0 s from any sample, the car is hidden and labelled "no data"
+
+#### Scenario: Short gap
+- **WHEN** a car's position samples have a 1.5-second gap
+- **THEN** the car stays visible throughout, interpolated along the centreline
+
+#### Scenario: Pit lane
+- **WHEN** a pit-in lap reaches samples flagged `pit_lane`
+- **THEN** the car is hidden and labelled "in pit lane"
+
+### Requirement: Overlapping cars
+When two cars are within 6 m of each other along the track, the viewer SHALL draw both semi-transparent, so overlapping laps stay visible. Cars further apart SHALL be drawn opaque.
+
+#### Scenario: Two laps at the same spot
+- **WHEN** two cars are 3 m apart along the track
+- **THEN** both are drawn semi-transparent and both remain visible
+
+#### Scenario: Cars apart
+- **WHEN** two cars are 20 m apart along the track
+- **THEN** both are drawn opaque
 
 ### Requirement: Realistic car
 Each lap SHALL be drawn with the same realistic, unbranded modern F1-style car model, for every season. Its body SHALL be painted in the lap's colour, with no team or sponsor logos. While the model loads, or if it fails to load, a simple stand-in car in the same colour SHALL be shown.
@@ -145,7 +166,7 @@ The viewer SHALL draw markers on the track for each car's `brake_on`, `brake_off
 - The user SHALL be able to show and hide the markers.
 - Hovering or focusing a marker SHALL show its type, speed, gear, corner and uncertainty in metres.
 - A visible note SHALL state that markers are accurate to about the listed metres, because positions arrive about four times per second and brake is on/off only.
-- The user SHALL be able to show a chosen car's racing line coloured by its measured speed.
+- The user SHALL be able to show a line along the track coloured by a chosen car's measured speed. It SHALL follow the centreline and SHALL NOT be described as a racing line.
 
 #### Scenario: Two drivers at turn 1
 - **WHEN** the user shows markers for two laps
@@ -202,11 +223,17 @@ All lap, playback, slider, camera and marker controls SHALL be operable by keybo
 The section SHALL show:
 - the response's `data_source`;
 - a notice that the view is rebuilt from public timing data, not video or official telemetry;
-- the precision note;
+- the precision note: positions are matched by the timing feed to a single reference line, so racing lines and side-by-side positions are not available and every car is drawn on the centreline; along the track, positions are good to about ±0.1 s, which is several metres at speed;
 - the list of decorative elements: front-wheel steering, kerbs, track width and the grass and sky.
+
+The section and its text SHALL NOT claim to show racing lines or a car's position across the track.
 
 The About / Methodology section SHALL credit OpenF1, MultiViewer, the car model's author and licence, and the texture sources.
 
 #### Scenario: Provenance visible
 - **WHEN** laps are shown in 3D Track
 - **THEN** the provider, the rebuilt-from-timing-data notice, the precision note and the decorative elements are visible in the section
+
+#### Scenario: Precision note
+- **WHEN** a user reads the precision note
+- **THEN** it says positions follow a single reference line, so racing lines and side-by-side positions are not shown, and that positions along the track are good to about ±0.1 s

@@ -1,11 +1,13 @@
 import os
+from collections.abc import Callable
+from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from . import data, evaluation, f1_account, race_control
+from . import data, evaluation, f1_account, openf1, race_control
 from .simulation import DEFAULT_BASELINE_PACE_SECONDS, DEFAULT_DEGRADATION_SECONDS_PER_LAP, DEFAULT_PIT_LOSS_SECONDS, Strategy, optimise_with_metadata, simulate
 
 app = FastAPI(title="Apexion API", version="0.1.0", description="Historical F1 data and transparent strategy simulation")
@@ -216,6 +218,23 @@ def _source_error(feature: str, exc: Exception) -> str:
     if "not been loaded yet" in str(exc).lower() or "datanotloaded" in type(exc).__name__.lower():
         return f"FastF1 could not load {feature}. Check upstream availability; the current F1 timing feed may require F1_USERNAME and F1_PASSWORD."
     return f"{feature} unavailable: {exc}"
+
+
+def openf1_response(year: int, event: str, session: str | None,
+                    build: Callable[[openf1.OpenF1Session], dict[str, Any]]) -> dict[str, Any]:
+    """Shared wrapper for OpenF1-backed routes.
+
+    Resolves the app's selection, calls ``build`` with the OpenF1 session and names the provider on the result.
+    Unsupported selections become 422, unknown events, sessions not held and other ``openf1.NotFoundError``s
+    become 404, and OpenF1 failures become 503; every ``detail`` is a plain string.
+    """
+    try:
+        payload = build(openf1.resolve_session(year, event, session))
+    except openf1.SelectionError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+    except openf1.OpenF1Error as exc:
+        raise HTTPException(503, str(exc)) from exc
+    return {**payload, "provider": openf1.PROVIDER, "data_source": openf1.DATA_SOURCE}
 
 
 @app.get("/api/health")
