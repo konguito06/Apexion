@@ -18,13 +18,16 @@ export function teamColor(team?: string | null): string | undefined {
   return teamPalette.find(([pattern]) => pattern.test(team))?.[1];
 }
 
-/** Assign each driver its team colour; team-mates and unknown teams fall back to distinct palette colours. */
-export function driverColors(drivers: string[], teamOf: Record<string, string | null | undefined>, fallback: string[]): Record<string, string> {
+/**
+ * Assign each driver its team colour; team-mates and unknown teams fall back to distinct palette colours.
+ * `preferred` (for example a colour the data source sends) is used when the team name isn't in the palette.
+ */
+export function driverColors(drivers: string[], teamOf: Record<string, string | null | undefined>, fallback: string[], preferred: Record<string, string | null | undefined> = {}): Record<string, string> {
   const used = new Set<string>();
   const result: Record<string, string> = {};
   let next = 0;
   for (const driver of drivers) {
-    let color = teamColor(teamOf[driver]);
+    let color = teamColor(teamOf[driver]) ?? preferred[driver] ?? undefined;
     if (!color || used.has(color)) {
       while (used.has(fallback[next % fallback.length]) && next < fallback.length * 2) next += 1;
       color = fallback[next % fallback.length];

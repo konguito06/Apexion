@@ -15,4 +15,11 @@ describe('team colours', () => {
     expect(colors.PER).toBe('#ffffff');
     expect(colors.LEC).toBe('#e8002d');
   });
+
+  it('uses a preferred colour for a team missing from the palette, still keeping colours distinct', () => {
+    const colors = driverColors(['AAA', 'BBB', 'VER'], { AAA: 'New Team', BBB: 'New Team', VER: 'Red Bull Racing' }, ['#ffffff'], { AAA: '#123456', BBB: '#123456', VER: '#000000' });
+    expect(colors.AAA).toBe('#123456');
+    expect(colors.BBB).toBe('#ffffff');
+    expect(colors.VER).toBe('#3671c6');
+  });
 });
