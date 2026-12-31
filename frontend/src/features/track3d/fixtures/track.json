@@ -100,6 +100,13 @@
  "rotation_deg": 90,
  "elevation_source": "position_data",
  "corners_source": "multiviewer",
+ "source_laps": [
+  {
+   "driver_number": 1,
+   "lap_number": 18,
+   "lap_time_s": 88.1
+  }
+ ],
  "provider": "OpenF1",
  "data_source": "OpenF1 positions: approximate reconstruction from public timing data, not surveyed; the centreline is the timing feed's reference line, not a racing line. Corners from MultiViewer."
 }
