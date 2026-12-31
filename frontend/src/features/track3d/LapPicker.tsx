@@ -34,7 +34,7 @@ export function LapPicker({ catalogue, selection, colors, onChange, renderStatus
             <select aria-label={`Car ${car} driver`} value={ref.driver} onChange={event => { const next = lapForDriver(catalogue, event.target.value, taken); if (next) replace(index, next); }}>
               {catalogue.drivers.map(driver => {
                 const available = Boolean(lapForDriver(catalogue, driver.code, taken)) || driver.code === ref.driver;
-                return <option key={driver.code} value={driver.code} disabled={!available}>{`${driver.code} · ${driver.name}${available ? '' : ' · no lap left'}`}</option>;
+                return <option key={driver.code} value={driver.code} disabled={!available}>{`${driver.code}${driver.name ? ` · ${driver.name}` : ''}${available ? '' : ' · no lap left'}`}</option>;
               })}
             </select>
           </label>

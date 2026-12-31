@@ -4,13 +4,13 @@ import { useState } from 'react';
 import { LapPicker } from './LapPicker';
 import { carColors } from './selection';
 import { catalogueFixture } from './fixtures';
-import type { LapRef } from './types';
+import type { LapCatalogue, LapRef } from './types';
 
 afterEach(cleanup);
 
-function Harness({ initial }: { initial: LapRef[] }) {
+function Harness({ initial, catalogue = catalogueFixture }: { initial: LapRef[]; catalogue?: LapCatalogue }) {
   const [selection, setSelection] = useState(initial);
-  return <LapPicker catalogue={catalogueFixture} selection={selection} colors={carColors(catalogueFixture, selection)} onChange={setSelection}/>;
+  return <LapPicker catalogue={catalogue} selection={selection} colors={carColors(catalogue, selection)} onChange={setSelection}/>;
 }
 
 const defaults: LapRef[] = [{ driver: 'VER', lap: 18 }, { driver: 'NOR', lap: 17 }];
@@ -66,5 +66,14 @@ describe('LapPicker', () => {
     render(<Harness initial={[{ driver: 'VER', lap: 18 }, { driver: 'VER', lap: 12 }]}/>);
     const option = within(screen.getByRole('combobox', { name: 'Car 2 lap' })).getByRole('option', { name: /Lap 18 .*already chosen/ }) as HTMLOptionElement;
     expect(option.disabled).toBe(true);
+  });
+
+  it('shows only the code of a driver the source does not name', () => {
+    // A car with laps but no driver entry has no name, team or team colour.
+    const catalogue: LapCatalogue = { ...catalogueFixture, drivers: catalogueFixture.drivers.map(driver => (driver.code === 'VER' || driver.code === 'HAD' ? { ...driver, name: null, team: null, team_color: null } : driver)) };
+    render(<Harness catalogue={catalogue} initial={[{ driver: 'VER', lap: 18 }, { driver: 'HAD', lap: 17 }]}/>);
+    const options = within(screen.getByRole('combobox', { name: 'Car 1 driver' })).getAllByRole('option').map(option => option.textContent);
+    expect(options).toEqual(['VER', 'HAD · no lap left', 'NOR · Lando Norris', 'LEC · Charles Leclerc']);
+    expect(slotColor(/Car 1/)).not.toBe(slotColor(/Car 2/));
   });
 });

@@ -10,3 +10,6 @@ export const DECORATIVE_ELEMENTS = [
 ] as const;
 
 export const DECORATIVE_NOTE = `Decoration, not measured: ${DECORATIVE_ELEMENTS.join('; ')}.`;
+
+/** The 3D view's accessible name. A circuit the source doesn't name is left unnamed. */
+export const sceneLabel = (circuitName: string | null) => `3D view of ${circuitName ?? 'the circuit'}`;

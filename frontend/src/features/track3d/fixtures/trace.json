@@ -1,4 +1,7 @@
 {
+ "year": 2026,
+ "event": "Example Grand Prix",
+ "session": "Qualifying",
  "driver": "VER",
  "lap": 18,
  "lap_time_s": 88.1,
