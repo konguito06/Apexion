@@ -28,7 +28,7 @@ from typing import Any
 from . import driving_events, lap_samples, openf1, track
 from .lap_catalogue import Catalogue, Lap, build_catalogue
 
-CACHE_SCHEMA = 2  # bump when a payload changes, so old files are ignored
+CACHE_SCHEMA = 3  # bump when a payload changes, so old files are ignored
 _SAFE_CODE = re.compile(r"^[A-Z0-9]{1,8}$")  # driver codes (or car numbers) that may name a cache file
 UNWRITTEN_TTL_SECONDS = 600.0
 
@@ -139,7 +139,8 @@ def _build_trace(year: int, event: str, session: str | None, resolved: openf1.Op
     geometry = track.cached_track(year, event, session) or track.session_track(year, event, session, resolved,
                                                                                client, multiviewer)
     line = lap_samples.TrackLine.from_payload(geometry)
-    positions = lap_samples.process_positions(samples, line, pit_lap=lap.has("pit_in") or lap.has("pit_out"))
+    positions = lap_samples.process_positions(samples, line, pit_out=lap.has("pit_out"),
+                                             pit_in=lap.has("pit_in"))
     if not ((positions.t >= samples.t_start) & (positions.t <= samples.t_end)).any():
         raise openf1.NotFoundError(f"OpenF1 has no usable position data for lap {number} of {lap.driver}: every "
                                    "sample in the lap was a glitch.")

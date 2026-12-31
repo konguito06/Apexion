@@ -93,8 +93,8 @@ Samples SHALL be the source's own samples. They are converted to metres, seconds
 
 Glitches and the pit lane:
 - Position samples implying a speed above 400 km/h SHALL be dropped as glitches. The implied speed is the straight-line distance between two samples over the time between them plus 0.2 s, because each timestamp is only good to about ±0.1 s. The largest set of samples in which no step between consecutive kept samples is too fast is kept, so a glitch is dropped rather than the good samples around it.
-- On laps not labelled `pit_in` or `pit_out`, position samples lying more than three track widths (36 m) from the centreline SHALL also be dropped as glitches.
-- On `pit_in` and `pit_out` laps, such samples SHALL be kept and returned with `pit_lane` true. Every other sample SHALL have `pit_lane` false.
+- On laps labelled `pit_in` or `pit_out`, a position sample more than 2.5 m from the centreline is off the line. Consecutive off-line samples form a run; up to two consecutive samples back within 2.5 m inside a run SHALL NOT end it. On a `pit_out` lap the run containing the first sample of the lap window, and on a `pit_in` lap the run containing the last sample, SHALL be kept and returned with `pit_lane` true (a lap with both labels gets both). Other off-line runs SHALL NOT be flagged. Every other sample SHALL have `pit_lane` false.
+- Any position sample lying more than three track widths (36 m) from the centreline that is not flagged `pit_lane` SHALL also be dropped as a glitch, on every lap.
 - `notes` SHALL state how many samples were dropped, including when none were, and why.
 
 `notes` SHALL always start with these four statements, in this order:
@@ -126,6 +126,22 @@ A channel whose values are all null SHALL be listed with `available` false, so c
 #### Scenario: Pit lane
 - **WHEN** a client requests a `pit_in` lap whose last position samples lie 100 m from the centreline in the pit lane
 - **THEN** those samples are returned with `pit_lane` true, and their `distance_m` never decreases
+
+#### Scenario: Pit lane close to the track
+- **WHEN** a client requests a `pit_out` lap whose first position samples lie 3.5 to 5 m from the centreline in the pit lane, until the car joins the track
+- **THEN** all of those samples are returned with `pit_lane` true, and the samples on the track have `pit_lane` false
+
+#### Scenario: Pit-lane sample snapped onto the track line
+- **WHEN** a single position sample inside the pit lane of a `pit_in` lap lies on the centreline
+- **THEN** it is returned with `pit_lane` true, like the samples around it
+
+#### Scenario: Off the line on the track during a pit lap
+- **WHEN** on a `pit_in` lap position samples lie 8 m from the centreline for a second in the middle of the lap
+- **THEN** they are returned with `pit_lane` false, and none is dropped
+
+#### Scenario: Off the line on a lap that is not a pit lap
+- **WHEN** on a lap that is neither a pit-in nor a pit-out lap position samples lie 15 m from the centreline
+- **THEN** they are returned with `pit_lane` false, and none is dropped
 
 #### Scenario: Brake value above 100
 - **WHEN** the source reports a brake value of 104

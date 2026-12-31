@@ -5,20 +5,29 @@ or smoothed, and gaps stay gaps.
 
 Position samples, in this order:
 
-1. **Far from the track:** a sample more than three track widths (36 m) from the centreline is a glitch on a lap
-   that is neither a pit-in nor a pit-out lap, and is dropped. On pit laps it is the car on the timing feed's
-   separate pit-lane line: it is kept and flagged ``pit_lane``.
-2. **Too fast:** the largest set of samples in which no step from one kept sample to the next implies more than
+1. **Pit lane:** only on a lap labelled ``pit_out`` or ``pit_in``. The feed snaps on-track positions to one
+   reference line, so they sit within 1 m of the centreline (0.97 m at most over the fastest clean lap of each
+   driver at Las Vegas 2026, Suzuka 2025 and Monaco 2024), while in the pit lane the car is on a separate
+   pit-lane line, 3.3 m (beside Monaco's start straight) to 26.4 m (Las Vegas) from it. A sample more than 2.5 m
+   from the centreline is off the line. Consecutive off-line samples form a run, and a dip of at most two samples
+   back on the line does not end it (the feed sometimes snaps a pit-lane sample onto the track line). On a
+   ``pit_out`` lap the run holding the first sample of the window is the pit lane, and on a ``pit_in`` lap the
+   run holding the last one; a lap with both labels has both. Those samples are kept and flagged ``pit_lane``.
+   Other off-line runs are not flagged: a pit lap can leave the line on the track too (Monaco 2024 qualifying
+   showed 6-10 m for about a second at 600 m on two pit laps).
+2. **Far from the track:** any other sample more than three track widths (36 m) from the centreline is a glitch
+   and is dropped, on pit laps too.
+3. **Too fast:** the largest set of samples in which no step from one kept sample to the next implies more than
    400 km/h is kept, and the rest are dropped. The implied speed is the straight-line distance over the time
    between the samples plus 0.2 s, because each timestamp is only good to about ±0.1 s: the feed's intervals range
    from 0.02 s to 1 s around a median of 0.24 s, and without the allowance 5 % of good samples (516 of 10,633 on 21
    recorded laps) would look too fast. Keeping the largest plausible set drops a glitch itself, never the good
    samples around it, even when the glitch is the first sample or only looks wrong next to the sample after it.
-3. **Distance:** the kept samples are projected onto the track's centreline with the windowed projection of
+4. **Distance:** the kept samples are projected onto the track's centreline with the windowed projection of
    ``track_geometry`` (a track that crosses itself cannot pull a sample onto the other branch), unwrapped so that
    the lap start lies within half a lap of 0 (negative before the line, beyond the length after it), and made to
    never decrease with a running maximum. Pit-lane samples are projected like the rest.
-4. **Height:** ``z`` is shifted by one constant per lap so that it shares the track's datum (the lowest centreline
+5. **Height:** ``z`` is shifted by one constant per lap so that it shares the track's datum (the lowest centreline
    point is 0): the median difference between the lap's source heights and the centreline heights at the same
    distances.
 """
@@ -38,6 +47,8 @@ SPEED_TOLERANCE_M = 1.0  # positions come in 0.1 m steps
 TIMESTAMP_ALLOWANCE_S = 0.2  # two timestamps, each good to about ±0.1 s
 SPEED_CHAIN_REACH = 120  # about 30 s of samples: longer runs of glitches are not expected
 LONG_GAP_S = 1.0
+OFF_LINE_M = 2.5  # on-track samples sit within 1 m of the centreline, pit lanes 3.3 m or more
+RUN_DIP_SAMPLES = 2  # this many samples back on the line inside a run do not end it
 
 CHANNELS = (  # car sample field, unit; the field names are the channel names
     ("speed_kph", "km/h"),
@@ -111,17 +122,18 @@ class Positions:
         return self.dropped_far + self.dropped_fast
 
 
-def process_positions(samples: LapSamples, track: TrackLine, pit_lap: bool) -> Positions:
-    """Filter, flag and measure one lap's position samples (see the module docstring)."""
+def process_positions(samples: LapSamples, track: TrackLine, pit_out: bool = False,
+                      pit_in: bool = False) -> Positions:
+    """Filter, flag and measure one lap's position samples (see the module docstring). ``pit_out`` and ``pit_in``
+    are the lap's labels."""
     t, xyz = np.asarray(samples.t, dtype=float), np.asarray(samples.xyz, dtype=float).reshape(-1, 3)
     if not len(t):
         empty = np.empty(0)
         return Positions(empty, np.empty((0, 3)), empty, np.empty(0, dtype=bool), 0, 0)
-    far = track.line.nearest(xyz[:, :2]).distance > MAX_OFFSET_M
-    if pit_lap:
-        keep, pit_lane, dropped_far = np.ones(len(t), dtype=bool), far, 0
-    else:
-        keep, pit_lane, dropped_far = ~far, np.zeros(len(t), dtype=bool), int(far.sum())
+    offset = track.line.nearest(xyz[:, :2]).distance
+    pit_lane = pit_lane_samples(offset, pit_out, pit_in)
+    far = (offset > MAX_OFFSET_M) & ~pit_lane
+    keep, dropped_far = ~far, int(far.sum())
     kept = np.flatnonzero(keep)
     plausible = plausible_speed(t[kept], xyz[kept, :2])
     kept = kept[plausible]
@@ -131,6 +143,29 @@ def process_positions(samples: LapSamples, track: TrackLine, pit_lap: bool) -> P
     xyz[:, 2] = xyz[:, 2] - height_offset(track, distance, xyz[:, 2], (t >= samples.t_start) & (t <= samples.t_end)
                                           & ~pit_lane)
     return Positions(t, xyz, distance, pit_lane, dropped_far, dropped_fast)
+
+
+def off_line_runs(offset: np.ndarray) -> list[tuple[int, int]]:
+    """``(first, last)`` sample indices of each run of samples more than ``OFF_LINE_M`` from the centreline; up to
+    ``RUN_DIP_SAMPLES`` samples back on the line inside a run do not end it."""
+    runs: list[tuple[int, int]] = []
+    for index in np.flatnonzero(np.asarray(offset, dtype=float) > OFF_LINE_M):
+        if runs and index - runs[-1][1] - 1 <= RUN_DIP_SAMPLES:
+            runs[-1] = (runs[-1][0], int(index))
+        else:
+            runs.append((int(index), int(index)))
+    return runs
+
+
+def pit_lane_samples(offset: np.ndarray, pit_out: bool, pit_in: bool) -> np.ndarray:
+    """Which samples are in the pit lane: on a ``pit_out`` lap the off-line run holding the first sample, on a
+    ``pit_in`` lap the one holding the last sample (see the module docstring)."""
+    count = len(offset)
+    flagged = np.zeros(count, dtype=bool)
+    for first, last in off_line_runs(offset) if pit_out or pit_in else ():
+        if (pit_out and first == 0) or (pit_in and last == count - 1):
+            flagged[first:last + 1] = True
+    return flagged
 
 
 def plausible_speed(t: np.ndarray, xy: np.ndarray, max_speed: float = MAX_SPEED_MPS) -> np.ndarray:
@@ -235,8 +270,10 @@ def notes(positions: Positions, car_channels: Sequence[dict]) -> list[str]:
     in_pit_lane = int(positions.pit_lane.sum())
     if in_pit_lane:
         result.append(f"{_count(in_pit_lane, 'position sample is', 'position samples are')} in the pit lane, on the "
-                      "timing feed's separate pit-lane line: flagged pit_lane, with distance still measured along "
-                      "the track centreline.")
+                      "timing feed's separate pit-lane line: the run of samples more than "
+                      f"{OFF_LINE_M:g} m from the track centreline that starts the window of a pit-out lap or ends "
+                      "the window of a pit-in lap. They are flagged pit_lane, with distance still measured along the "
+                      "track centreline.")
     gaps = np.diff(positions.t)
     long_gaps = gaps[gaps > LONG_GAP_S]
     if len(long_gaps):

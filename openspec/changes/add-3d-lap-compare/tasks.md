@@ -42,12 +42,12 @@
 - [x] 4.3 Build one lap's trace:
   - samples for the lap window ±2 s, unit conversion and lap-relative `t_s`;
   - distance by windowed projection, negative before the line and never decreasing;
-  - a glitch filter whose dropped count goes in `notes`: samples implying more than 400 km/h, and samples more than three track widths from the centreline on laps not labelled `pit_in` or `pit_out`;
-  - on pit laps, far samples kept with `pit_lane: true`, their distance still projected and never decreasing;
+  - a glitch filter whose dropped count goes in `notes`: samples implying more than 400 km/h, and samples more than three track widths from the centreline that are not in the pit lane;
+  - on laps labelled `pit_out` or `pit_in`, the run of samples more than 2.5 m from the centreline (a dip of up to two samples does not end it) that holds the window's first sample (`pit_out`) or last sample (`pit_in`) kept with `pit_lane: true`, their distance still projected and never decreasing; other off-line runs not flagged;
   - brake 1 when the source value is above 0, else 0;
   - channel availability and the fixed `notes` (brake on/off, sample rate, single reference line, ±0.1 s along the track).
 
-  Pytest for a dropout, a glitch, a pit-in lap entering the pit lane, a brake value of 104, a standing start and a track that crosses itself.
+  Pytest for a dropout, a glitch, a pit-in lap entering a pit lane 100 m and 15 m off, a pit-out lane 3.5 to 5 m off, a pit-lane run with a one-sample dip, an off-line episode mid-way through a pit lap, a lap that is not a pit lap 15 m off, a brake value of 104, a standing start and a track that crosses itself.
 - [x] 4.4 Detect driving events on the source car samples, with `uncertainty_m` and one corner per braking zone: the corner nearest the zone's `min_speed` (within 300 m either way), else the one within 300 m ahead of its `brake_on`, else null. Pytest for a braking zone, a single-sample blip, a lift without braking, a zone whose `throttle_on` lies nearer the next corner, a zone without a `min_speed`, and a track without corners.
 - [x] 4.5 Add `GET /api/sessions/{year}/{event}/lap-traces/{driver}/{lap}` with `detection_rules`, `notes` and provenance. API tests for 200, an unknown driver or lap (404), an incomplete lap (404), and DRS unavailable in 2026.
 
