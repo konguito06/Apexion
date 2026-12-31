@@ -2,7 +2,9 @@
 
 Detection never uses interpolated values: every event sits on a source car sample. Its place on the track
 (``distance_m``, ``x``/``y``/``z``) is the position interpolated at that sample's time, as clients do for any car
-sample; an event outside the time span of the position samples cannot be placed and is not listed.
+sample; an event outside the time span of the position samples cannot be placed and is not listed. All events of
+one braking zone (a ``brake_on`` and what follows it up to the next) name the same corner, found from the zone's
+``min_speed`` or, failing that, its ``brake_on``, so a throttle point after the apex does not name the next corner.
 """
 from __future__ import annotations
 
@@ -28,8 +30,11 @@ DETECTION_RULES = {
                    f"{THROTTLE_ON_PCT:g} % and rising (above the previous sample), before the next brake_on.",
     "full_throttle": f"the first car sample from the throttle_on on with throttle of at least {FULL_THROTTLE_PCT:g} %, "
                      "before the next brake_on.",
-    "corner": f"the number of the nearest corner within {CORNER_REACH_M:g} m ahead along the centreline (ahead or "
-              "behind for min_speed), else null; null for every event when the track has no corners.",
+    "corner": f"every event of a braking zone (a brake_on and the events detected up to the next brake_on) names the "
+              f"same corner: the nearest within {CORNER_REACH_M:g} m of the zone's min_speed, ahead or behind along the "
+              f"centreline; when the zone has no min_speed that can be placed, the nearest within {CORNER_REACH_M:g} m "
+              "ahead of its brake_on; null when no corner is that near, when neither event can be placed, and for "
+              "every event when the track has no corners.",
     "uncertainty_m": "the speed in metres per second times the median interval between car samples: how far the "
                      "car travels between two samples.",
     "samples": "detection uses the source car samples only, never interpolated values; distance_m and x/y/z are "
@@ -37,30 +42,40 @@ DETECTION_RULES = {
 }
 
 
-def detect(brake: Sequence[int | None], throttle: Sequence[float | None],
-           speed: Sequence[float | None]) -> list[tuple[str, int]]:
-    """``(type, sample index)`` of every event, in sample order (see ``DETECTION_RULES``)."""
+def detect_zones(brake: Sequence[int | None], throttle: Sequence[float | None],
+                 speed: Sequence[float | None]) -> list[list[tuple[str, int]]]:
+    """The braking zones in sample order, each as the ``(type, sample index)`` of its events: a ``brake_on`` first,
+    then whichever of ``brake_off``, ``min_speed``, ``throttle_on`` and ``full_throttle`` are found before the next
+    ``brake_on`` (see ``DETECTION_RULES``)."""
     count = len(brake)
     starts = [index for index in range(1, count - BRAKE_ON_MIN_SAMPLES + 1)
               if brake[index - 1] == 0 and all(brake[index + k] == 1 for k in range(BRAKE_ON_MIN_SAMPLES))]
-    events: list[tuple[str, int]] = []
+    zones: list[list[tuple[str, int]]] = []
     for position, start in enumerate(starts):
         limit = starts[position + 1] if position + 1 < len(starts) else count
-        events.append(("brake_on", start))
+        zone = [("brake_on", start)]
+        zones.append(zone)
         off = next((index for index in range(start + 1, limit) if brake[index] == 0), None)
         if off is not None:
-            events.append(("brake_off", off))
+            zone.append(("brake_off", off))
         on = next((index for index in range(start + 1, limit) if _throttle_on(brake, throttle, index)), None)
         if on is None:
             continue
         speeds = [(speed[index], index) for index in range(start, on) if speed[index] is not None]
         if speeds:
-            events.append(("min_speed", min(speeds)[1]))
-        events.append(("throttle_on", on))
+            zone.append(("min_speed", min(speeds)[1]))
+        zone.append(("throttle_on", on))
         full = next((index for index in range(on, limit)
                      if throttle[index] is not None and throttle[index] >= FULL_THROTTLE_PCT), None)
         if full is not None:
-            events.append(("full_throttle", full))
+            zone.append(("full_throttle", full))
+    return zones
+
+
+def detect(brake: Sequence[int | None], throttle: Sequence[float | None],
+           speed: Sequence[float | None]) -> list[tuple[str, int]]:
+    """``(type, sample index)`` of every event, in sample order (see ``DETECTION_RULES``)."""
+    events = [event for zone in detect_zones(brake, throttle, speed) for event in zone]
     return sorted(events, key=lambda event: (event[1], EVENT_TYPES.index(event[0])))
 
 
@@ -83,6 +98,19 @@ def nearest_corner(distance: float, corners: Sequence[tuple[int, float]], length
     return None if best is None else best[1]
 
 
+def zone_corner(placed: dict[str, float], corners: Sequence[tuple[int, float]], length: float) -> int | None:
+    """The corner every event of one braking zone names, from the distances of the zone's events that could be
+    placed (by type): the nearest corner either way of its ``min_speed``, else the nearest ahead of its
+    ``brake_on``, else ``None``."""
+    if not corners:
+        return None
+    if "min_speed" in placed:
+        return nearest_corner(placed["min_speed"], corners, length, both_ways=True)
+    if "brake_on" in placed:
+        return nearest_corner(placed["brake_on"], corners, length)
+    return None
+
+
 def lap_events(car: Sequence[dict], position_t: np.ndarray, distance: np.ndarray, xyz: np.ndarray,
                corners: Sequence[tuple[int, float]], length: float, car_interval: float | None) -> list[dict]:
     """The lap's events, ordered by distance. ``car`` holds car samples (``t_s``, ``speed_kph``, ``gear``,
@@ -92,29 +120,32 @@ def lap_events(car: Sequence[dict], position_t: np.ndarray, distance: np.ndarray
         return []
     xyz = np.asarray(xyz, dtype=float).reshape(-1, 3)
     has_z = np.isfinite(xyz[:, 2])
-    found = detect([sample.get("brake") for sample in car], [sample.get("throttle_pct") for sample in car],
-                   [sample.get("speed_kph") for sample in car])
+    zones = detect_zones([sample.get("brake") for sample in car], [sample.get("throttle_pct") for sample in car],
+                         [sample.get("speed_kph") for sample in car])
     events = []
-    for kind, index in found:
-        sample = car[index]
-        moment = float(sample["t_s"])
-        if moment < position_t[0] or moment > position_t[-1]:
-            continue  # cannot be placed on the track
-        at = float(np.interp(moment, position_t, distance))
-        speed = sample.get("speed_kph")
-        z = float(np.interp(moment, position_t[has_z], xyz[has_z, 2])) if has_z.any() else None
-        events.append({
-            "type": kind,
-            "t_s": moment,
-            "distance_m": round(at, 2),
-            "x": round(float(np.interp(moment, position_t, xyz[:, 0])), 2),
-            "y": round(float(np.interp(moment, position_t, xyz[:, 1])), 2),
-            "z": None if z is None else round(z, 2),
-            "speed_kph": speed,
-            "gear": sample.get("gear"),
-            "corner": nearest_corner(at, corners, length, both_ways=kind == "min_speed") if corners else None,
-            "uncertainty_m": uncertainty(speed, car_interval),
-        })
+    for zone in zones:
+        placed: dict[str, tuple[int, float, float]] = {}  # type: (sample index, time, distance)
+        for kind, index in zone:
+            moment = float(car[index]["t_s"])
+            if position_t[0] <= moment <= position_t[-1]:  # otherwise it cannot be placed on the track
+                placed[kind] = (index, moment, float(np.interp(moment, position_t, distance)))
+        corner = zone_corner({kind: at for kind, (_, _, at) in placed.items()}, corners, length)
+        for kind, (index, moment, at) in placed.items():
+            sample = car[index]
+            speed = sample.get("speed_kph")
+            z = float(np.interp(moment, position_t[has_z], xyz[has_z, 2])) if has_z.any() else None
+            events.append({
+                "type": kind,
+                "t_s": moment,
+                "distance_m": round(at, 2),
+                "x": round(float(np.interp(moment, position_t, xyz[:, 0])), 2),
+                "y": round(float(np.interp(moment, position_t, xyz[:, 1])), 2),
+                "z": None if z is None else round(z, 2),
+                "speed_kph": speed,
+                "gear": sample.get("gear"),
+                "corner": corner,
+                "uncertainty_m": uncertainty(speed, car_interval),
+            })
     return sorted(events, key=lambda event: (event["distance_m"], event["t_s"], EVENT_TYPES.index(event["type"])))
 
 

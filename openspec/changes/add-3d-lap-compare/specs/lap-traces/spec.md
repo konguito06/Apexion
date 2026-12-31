@@ -136,7 +136,7 @@ A channel whose values are all null SHALL be listed with `available` false, so c
 - `type`: `brake_on`, `brake_off`, `min_speed`, `throttle_on` or `full_throttle`;
 - `t_s`, `distance_m`, `x`, `y` and `z`;
 - `speed_kph` and `gear` (the car sample's values, null when the source has none);
-- `corner`: the number of the nearest corner within 300 m ahead along the centreline (ahead or behind, for `min_speed`), else null;
+- `corner`: the corner of the event's braking zone (see below), else null;
 - `uncertainty_m`: the speed in metres per second times the median interval between car samples (null without a speed).
 
 `distance_m`, `x`, `y` and `z` are the position samples interpolated at the event's time. An event outside the time span of the position samples cannot be placed and is not listed.
@@ -151,6 +151,11 @@ A channel whose values are all null SHALL be listed with `available` false, so c
 
 Detection SHALL use the source car samples, never interpolated values; every event sits on a source car sample. A missing value never starts or completes an event. When the track has no corners, `corner` SHALL be null and `data_source` SHALL say so.
 
+A braking zone is a `brake_on` and the `brake_off`, `min_speed`, `throttle_on` and `full_throttle` detected after it, before the next `brake_on`. Every event of a zone SHALL carry the same `corner`:
+- the number of the nearest corner within 300 m of the zone's `min_speed`, ahead or behind along the centreline;
+- when the zone has no `min_speed` that can be placed, the number of the nearest corner within 300 m ahead of the zone's `brake_on`;
+- null when no corner is that near, and null when neither the `min_speed` nor the `brake_on` can be placed, rather than a corner looked up from a later event of the zone.
+
 #### Scenario: Braking into turn 1
 - **WHEN** a driver goes from full throttle to braking before turn 1
 - **THEN** the events include a `brake_on` with the speed at that point and `corner` 1, followed by a `min_speed` and a `throttle_on`
@@ -162,6 +167,14 @@ Detection SHALL use the source car samples, never interpolated values; every eve
 #### Scenario: Lift without braking
 - **WHEN** a driver lifts off the throttle and back on without braking
 - **THEN** no event is recorded
+
+#### Scenario: Throttle point after the apex
+- **WHEN** a zone's `min_speed` is nearest turn 5 and its `throttle_on` lies closer to turn 6, which is ahead of it
+- **THEN** every event of the zone, the `throttle_on` and `full_throttle` included, has `corner` 5
+
+#### Scenario: Braking zone without a throttle point
+- **WHEN** a driver brakes, releases and brakes again before the throttle comes back on, so the first zone has no `min_speed`
+- **THEN** the first zone's `brake_on` and `brake_off` both carry the nearest corner within 300 m ahead of that `brake_on`
 
 #### Scenario: Throttle while braking
 - **WHEN** throttle rises above 10 % while the brake is still on

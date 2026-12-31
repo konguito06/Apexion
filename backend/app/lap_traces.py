@@ -28,7 +28,7 @@ from typing import Any
 from . import driving_events, lap_samples, openf1, track
 from .lap_catalogue import Catalogue, Lap, build_catalogue
 
-CACHE_SCHEMA = 1  # bump when a payload changes, so old files are ignored
+CACHE_SCHEMA = 2  # bump when a payload changes, so old files are ignored
 _SAFE_CODE = re.compile(r"^[A-Z0-9]{1,8}$")  # driver codes (or car numbers) that may name a cache file
 UNWRITTEN_TTL_SECONDS = 600.0
 

@@ -118,6 +118,75 @@ def test_a_track_without_corners_names_no_corner():
     assert events and {event["corner"] for event in events} == {None}
 
 
+def test_every_event_of_a_braking_zone_names_the_corner_of_its_min_speed():
+    # Turn 1 is 52 m before the min speed and turn 2 81 m after the throttle_on: looked up on its own, ahead,
+    # the throttle_on (and the brake_off and full_throttle) would name turn 2.
+    car, position_t, distance, xyz, _ = braking_into_turn_1()
+    corners = ((1, 560.0), (2, 700.0))
+
+    events = de.lap_events(car, position_t, distance, xyz, corners, LENGTH, 0.24)
+
+    by_type = {event["type"]: event for event in events}
+    assert list(by_type) == ["brake_on", "brake_off", "min_speed", "throttle_on", "full_throttle"]
+    assert 560 < by_type["min_speed"]["distance_m"] < 630 < 640 < by_type["full_throttle"]["distance_m"] < 700
+    assert de.nearest_corner(by_type["throttle_on"]["distance_m"], corners, LENGTH) == 2
+    assert {event["corner"] for event in events} == {1}
+
+
+def chicane(position_from=0.0):
+    """A car at a steady 50 m/s with one car and one position sample a second, so an event at sample i lies at
+    50 * i m: a braking zone with no throttle before the next one (brake_on at 100 m, brake_off at 250 m), then a
+    full zone (brake_on 350 m, brake_off and min_speed 450 m, throttle_on 500 m, full_throttle 550 m)."""
+    brake = [0, 0, 1, 1, 1, 0, 0, 1, 1, 0, 0, 0, 0]
+    throttle = [100, 100, 0, 0, 0, 0, 5, 0, 0, 0, 40, 100, 100]
+    speed = [300, 300, 280, 250, 220, 200, 195, 180, 160, 150, 160, 190, 220]
+    car = [{"t_s": float(index), "speed_kph": float(v), "gear": 5, "throttle_pct": float(th), "brake": b}
+           for index, (b, th, v) in enumerate(zip(brake, throttle, speed))]
+    position_t = np.arange(position_from, len(car), 1.0)
+    distance = 50.0 * position_t
+    xyz = np.column_stack([distance, np.zeros_like(distance), np.zeros_like(distance)])
+    return car, position_t, distance, xyz
+
+
+CHICANE_CORNERS = ((1, 200.0), (2, 470.0), (3, 560.0))
+
+
+def test_a_zone_without_a_min_speed_names_the_corner_ahead_of_its_brake_on():
+    car, position_t, distance, xyz = chicane()
+
+    events = de.lap_events(car, position_t, distance, xyz, CHICANE_CORNERS, LENGTH, 1.0)
+
+    assert [(event["type"], event["distance_m"], event["corner"]) for event in events] == [
+        ("brake_on", 100.0, 1), ("brake_off", 250.0, 1),  # alone, the brake_off would name turn 2, 220 m ahead
+        ("brake_on", 350.0, 2), ("brake_off", 450.0, 2), ("min_speed", 450.0, 2),
+        ("throttle_on", 500.0, 2), ("full_throttle", 550.0, 2)]  # alone, these two would name turn 3
+
+
+def test_a_zone_whose_brake_on_and_min_speed_cannot_be_placed_names_no_corner():
+    car, position_t, distance, xyz = chicane(position_from=3.0)  # positions start after the first brake_on
+
+    events = de.lap_events(car, position_t, distance, xyz, CHICANE_CORNERS, LENGTH, 1.0)
+
+    assert [(event["type"], event["corner"]) for event in events][:2] == [("brake_off", None), ("brake_on", 2)]
+
+
+def test_a_chicane_on_a_track_without_corners_names_no_corner():
+    car, position_t, distance, xyz = chicane()
+
+    events = de.lap_events(car, position_t, distance, xyz, (), LENGTH, 1.0)
+
+    assert len(events) == 7 and {event["corner"] for event in events} == {None}
+
+
+def test_zones_group_each_brake_on_with_the_events_found_before_the_next():
+    car, _, _, _ = chicane()
+
+    zones = de.detect_zones([s["brake"] for s in car], [s["throttle_pct"] for s in car], [s["speed_kph"] for s in car])
+
+    assert zones == [[("brake_on", 2), ("brake_off", 5)],
+                     [("brake_on", 7), ("brake_off", 9), ("min_speed", 9), ("throttle_on", 10), ("full_throttle", 11)]]
+
+
 def test_brake_on_at_320_kph_with_samples_0_24_s_apart_is_good_to_about_21_m():
     assert de.uncertainty(320, 0.24) == pytest.approx(21.3, abs=0.05)
     car, position_t, distance, xyz, corners = braking_into_turn_1()
@@ -171,3 +240,4 @@ def test_detection_rules_state_every_threshold():
     assert "above 0" in rules["brake"] and "at least 2 consecutive" in rules["brake_on"]
     assert "10 %" in rules["throttle_on"] and "rising" in rules["throttle_on"]
     assert "98 %" in rules["full_throttle"] and "300 m" in rules["corner"]
+    assert "braking zone" in rules["corner"] and "min_speed" in rules["corner"] and "brake_on" in rules["corner"]
