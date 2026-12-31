@@ -5,9 +5,9 @@ import type { SceneProps } from './Scene';
 // jsdom has no WebGL: the scene is replaced by a marker listing each car and whether its trace arrived.
 const stub = vi.hoisted(() => ({ webgl: true, sceneThrows: false }));
 vi.mock('./Scene', () => ({
-  default: ({ track, cars }: SceneProps) => {
+  default: ({ track, cars, camera, reducedMotion }: SceneProps) => {
     if (stub.sceneThrows) throw new Error('Error creating WebGL context.');
-    return <div data-testid="scene" data-track={track.circuit_name}>{cars.map(car => <span key={car.key}>{`${car.label}:${car.trace ? 'ready' : 'none'}`}</span>)}</div>;
+    return <div data-testid="scene" data-track={track.circuit_name} data-camera={`${camera.mode}|${camera.corner?.number ?? '-'}|${camera.carKey}`} data-reduced-motion={String(reducedMotion)}>{cars.map(car => <span key={car.key}>{`${car.label}:${car.trace ? 'ready' : 'none'}`}</span>)}</div>;
   },
 }));
 vi.mock('./webgl', async importOriginal => ({ ...await importOriginal<typeof import('./webgl')>(), webglAvailable: () => stub.webgl }));
@@ -98,6 +98,110 @@ describe('Track3DSection selection states', () => {
     // Kerbs, width, grass and sky are described as decoration next to the provenance.
     expect(screen.getByText(DECORATIVE_NOTE)).toBeTruthy();
     expect(DECORATIVE_NOTE).toContain('kerbs, placed from corner positions');
+  });
+});
+
+/** jsdom has no matchMedia; this one answers the reduced-motion query, so tests choose whether playback starts by itself. */
+const stubReducedMotion = (reduce: boolean) => vi.stubGlobal('matchMedia', (query: string) => ({ matches: reduce && query.includes('prefers-reduced-motion'), media: query }));
+
+describe('Track3DSection playback', () => {
+  it('starts paused when the user prefers reduced motion, then plays and pauses from the control bar', async () => {
+    stubReducedMotion(true);
+    stubSession();
+    renderSession();
+    const controls = await screen.findByRole('group', { name: 'Playback' });
+    await within(await screen.findByTestId('scene')).findByText('NOR · L17:ready');
+    const play = within(controls).getByRole('button', { name: 'Play' });
+    expect(within(controls).getByRole('slider', { name: 'Playback time' }).getAttribute('aria-valuetext')).toBe('0.0 s');
+    expect(within(controls).getByText(`0.0 s / ${traceFixture.lap_time_s!.toFixed(1)} s`)).toBeTruthy();
+    fireEvent.click(play);
+    expect(within(controls).getByRole('button', { name: 'Pause' })).toBeTruthy();
+    fireEvent.click(within(controls).getByRole('button', { name: 'Pause' }));
+    expect(within(controls).getByRole('button', { name: 'Play' })).toBeTruthy();
+  });
+
+  it('starts by itself otherwise', async () => {
+    stubReducedMotion(false);
+    stubSession();
+    renderSession();
+    const controls = await screen.findByRole('group', { name: 'Playback' });
+    expect(await within(controls).findByRole('button', { name: 'Pause' })).toBeTruthy();
+  });
+
+  it('answers the keyboard shortcuts in the 3D view and its controls, but not in the lap picker', async () => {
+    stubReducedMotion(true);
+    stubSession();
+    renderSession();
+    await within(await screen.findByTestId('scene')).findByText('NOR · L17:ready');
+    const view = screen.getByRole('group', { name: /^3D view\. Keyboard:/ });
+    const slider = screen.getByRole('slider', { name: 'Playback time' });
+    const position = () => slider.getAttribute('aria-valuetext');
+    fireEvent.keyDown(view, { key: 'ArrowRight' });
+    fireEvent.keyDown(view, { key: 'ArrowRight' });
+    expect(position()).toBe('2.0 s');
+    fireEvent.keyDown(slider, { key: 'ArrowLeft' });
+    expect(position()).toBe('1.0 s');
+    fireEvent.keyDown(view, { key: 'End' });
+    expect(position()).toBe('88.1 s');
+    fireEvent.keyDown(view, { key: 'Home' });
+    expect(position()).toBe('0.0 s');
+    fireEvent.keyDown(view, { key: ']' });
+    expect((screen.getByRole('combobox', { name: 'Playback speed' }) as HTMLSelectElement).value).toBe('2');
+    fireEvent.keyDown(view, { key: ' ' });
+    expect(screen.getByRole('button', { name: 'Pause' })).toBeTruthy();
+    fireEvent.keyDown(view, { key: ' ' });
+    // Keys pressed in the lap picker keep their own meaning.
+    const picker = within(screen.getByRole('group', { name: 'Car 1: VER · L18' })).getAllByRole('combobox')[0];
+    fireEvent.keyDown(picker, { key: 'ArrowRight' });
+    fireEvent.keyDown(picker, { key: ' ' });
+    expect(position()).toBe('0.0 s');
+    expect(screen.getByRole('button', { name: 'Play' })).toBeTruthy();
+  });
+
+  it('switches the slider to distance, keeping the first car in place, and steps 50 m there', async () => {
+    stubReducedMotion(true);
+    stubSession();
+    renderSession();
+    await within(await screen.findByTestId('scene')).findByText('NOR · L17:ready');
+    const view = screen.getByRole('group', { name: /^3D view\. Keyboard:/ });
+    fireEvent.keyDown(view, { key: 'End' });
+    fireEvent.click(screen.getByRole('button', { name: 'Distance' }));
+    // The first car had finished: in distance mode it stays at the line, the end of the track.
+    const slider = screen.getByRole('slider', { name: 'Playback distance' });
+    expect(slider.getAttribute('aria-valuetext')).toBe(`${Math.round(trackFixture.length_m)} m`);
+    fireEvent.keyDown(view, { key: 'Home' });
+    fireEvent.keyDown(view, { key: 'ArrowRight' });
+    expect(slider.getAttribute('aria-valuetext')).toBe('50 m');
+  });
+});
+
+describe('Track3DSection cameras', () => {
+  it('starts on orbit following the first selected lap, and passes the camera, corner and car to the scene', async () => {
+    stubReducedMotion(true);
+    stubSession();
+    renderSession();
+    const scene = await screen.findByTestId('scene');
+    await within(scene).findByText('NOR · L17:ready');
+    expect(scene.getAttribute('data-camera')).toBe('orbit|-|VER|18');
+    expect(scene.getAttribute('data-reduced-motion')).toBe('true');
+    const cameras = screen.getByRole('group', { name: 'Camera' });
+    fireEvent.change(within(cameras).getByRole('combobox', { name: 'Camera' }), { target: { value: 'trackside' } });
+    expect(scene.getAttribute('data-camera')).toBe('trackside|1|VER|18');
+    fireEvent.change(within(cameras).getByRole('combobox', { name: 'Trackside corner' }), { target: { value: '1' } });
+    expect(scene.getAttribute('data-camera')).toBe('trackside|2|VER|18');
+    fireEvent.change(within(cameras).getByRole('combobox', { name: 'Car to follow' }), { target: { value: 'NOR|17' } });
+    fireEvent.change(within(cameras).getByRole('combobox', { name: 'Camera' }), { target: { value: 'chase' } });
+    expect(scene.getAttribute('data-camera')).toBe('chase|-|NOR|17');
+  });
+
+  it('falls back to orbit and hides trackside without corners', async () => {
+    stubReducedMotion(true);
+    stubSession(url => (url.includes('/track?') ? json({ ...trackFixture, corners: [], corners_source: 'none' }) : undefined));
+    renderSession();
+    const scene = await screen.findByTestId('scene');
+    const camera = screen.getByRole('combobox', { name: 'Camera' }) as HTMLSelectElement;
+    expect([...camera.options].find(option => option.value === 'trackside')?.disabled).toBe(true);
+    expect(scene.getAttribute('data-camera')).toMatch(/^orbit\|-\|/);
   });
 });
 

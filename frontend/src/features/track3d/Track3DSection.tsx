@@ -5,7 +5,12 @@ import { ErrorBoundary } from '../../components/ErrorBoundary';
 import { loadLapCatalogue, loadLapTrace, loadTrack } from './api';
 import { DECORATIVE_NOTE } from './honesty';
 import { LapPicker } from './LapPicker';
-import { createPlaybackTime } from './playback';
+import { tracksideAvailable, type CameraChoice, type CameraMode } from './camera';
+import { CameraControls } from './CameraControls';
+import { PlaybackControls } from './PlaybackControls';
+import { createPlaybackTime, EMPTY_TIMELINE, timelineFor } from './playback';
+import { handlePlaybackKey, SHORTCUT_HINT } from './shortcuts';
+import { prefersReducedMotion, usePlaybackClock } from './usePlaybackClock';
 import { carColors, carLabel, defaultSelection, lapKey, MIN_LAPS } from './selection';
 import { track3dSupport } from './support';
 import { WEBGL_UNAVAILABLE, webglAvailable } from './webgl';
@@ -48,6 +53,10 @@ function CompareLaps({ year, event, session }: Track3DSectionProps) {
   const [webgl] = useState(webglAvailable);
   // The moment the cars show, read by the scene every frame (see playback.ts).
   const [playback] = useState(createPlaybackTime);
+  const [reducedMotion] = useState(prefersReducedMotion);
+  const [cameraMode, setCameraMode] = useState<CameraMode>('orbit');
+  const [cornerIndex, setCornerIndex] = useState(0);
+  const [followKey, setFollowKey] = useState<string | null>(null);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
@@ -84,6 +93,18 @@ function CompareLaps({ year, event, session }: Track3DSectionProps) {
     return { key: lapKey(ref), ref, label: carLabel(ref), color: colors[index], trace: trace?.status === 'ready' ? trace.data : null };
   }), [selection, traces, colors]);
 
+  // The clock runs over the loaded laps; it plays, pauses and follows the keyboard without re-rendering per frame.
+  const timeline = useMemo(() => (track.status === 'ready' ? timelineFor(cars, track.data.length_m) : EMPTY_TIMELINE), [cars, track]);
+  const clock = usePlaybackClock(playback, timeline, reducedMotion);
+  const sceneShown = webgl && track.status === 'ready';
+
+  // The chosen car defaults to the first selected lap and falls back to it when its lap is removed. Trackside needs corners.
+  const chosenKey = cars.some(car => car.key === followKey) ? followKey : (cars[0]?.key ?? null);
+  const corners = track.status === 'ready' ? track.data.corners : [];
+  const mode: CameraMode = cameraMode === 'trackside' && !tracksideAvailable(corners) ? 'orbit' : cameraMode;
+  const corner = mode === 'trackside' ? corners[Math.min(cornerIndex, corners.length - 1)] ?? null : null;
+  const camera = useMemo<CameraChoice>(() => ({ mode, corner, carKey: chosenKey }), [mode, corner, chosenKey]);
+
   const lapStatus = (ref: LapRef) => {
     const trace = traces[lapKey(ref)];
     if (!trace || trace.status === 'loading') return <p className="track3d-lap-status" role="status"><span className="loading-spinner" aria-hidden="true"/>Loading {ref.driver} lap {ref.lap}…</p>;
@@ -97,13 +118,22 @@ function CompareLaps({ year, event, session }: Track3DSectionProps) {
     {laps && (selection.length >= MIN_LAPS
       ? <LapPicker catalogue={laps} selection={selection} colors={colors} onChange={setSelection} renderStatus={lapStatus}/>
       : <div className="empty" role="status">This session has fewer than {MIN_LAPS} complete laps to compare.</div>)}
-    <div className="track3d-stage">
-      {!webgl ? <StageMessage alert>{WEBGL_UNAVAILABLE}</StageMessage>
-        : track.status === 'loading' ? <StageMessage><span className="loading-spinner" aria-hidden="true"/>Loading the track geometry… building it from OpenF1 positions takes a few seconds the first time.</StageMessage>
-          : track.status === 'error' ? <StageMessage alert><span>{track.message}</span>{track.retryable && <button type="button" className="secondary" onClick={() => setTrackAttempt(count => count + 1)}><RefreshCw size={13} aria-hidden="true"/> Retry loading the track</button>}</StageMessage>
-            : <ErrorBoundary fallback={() => <StageMessage alert>{WEBGL_UNAVAILABLE}</StageMessage>}>
-              <Suspense fallback={<StageMessage><span className="loading-spinner" aria-hidden="true"/>Loading the 3D view…</StageMessage>}><Scene track={track.data} cars={cars} playback={playback}/></Suspense>
-            </ErrorBoundary>}
+    {/* Shortcuts act only while focus is in the player (the view or its control bar), never elsewhere on the page. */}
+    <div className="track3d-player" onKeyDown={event => handlePlaybackKey(event, clock)}>
+      <div className="track3d-stage" tabIndex={sceneShown ? 0 : undefined} role={sceneShown ? 'group' : undefined}
+        aria-label={sceneShown ? `3D view. Keyboard: ${SHORTCUT_HINT}` : undefined}>
+        {!webgl ? <StageMessage alert>{WEBGL_UNAVAILABLE}</StageMessage>
+          : track.status === 'loading' ? <StageMessage><span className="loading-spinner" aria-hidden="true"/>Loading the track geometry… building it from OpenF1 positions takes a few seconds the first time.</StageMessage>
+            : track.status === 'error' ? <StageMessage alert><span>{track.message}</span>{track.retryable && <button type="button" className="secondary" onClick={() => setTrackAttempt(count => count + 1)}><RefreshCw size={13} aria-hidden="true"/> Retry loading the track</button>}</StageMessage>
+              : <ErrorBoundary fallback={() => <StageMessage alert>{WEBGL_UNAVAILABLE}</StageMessage>}>
+                <Suspense fallback={<StageMessage><span className="loading-spinner" aria-hidden="true"/>Loading the 3D view…</StageMessage>}><Scene track={track.data} cars={cars} playback={playback} camera={camera} reducedMotion={reducedMotion}/></Suspense>
+              </ErrorBoundary>}
+      </div>
+      {sceneShown && <div className="track3d-bar">
+        <PlaybackControls clock={clock}/>
+        <CameraControls mode={mode} onModeChange={setCameraMode} corners={corners} cornerIndex={Math.min(cornerIndex, Math.max(corners.length - 1, 0))} onCornerChange={setCornerIndex}
+          cars={cars} carKey={chosenKey} onCarChange={setFollowKey}/>
+      </div>}
     </div>
     {track.status === 'ready' && <div className="data-provenance"><b>{track.data.provider}</b><span>{track.data.data_source}</span>{laps && <span>{laps.data_source}</span>}<span>{DECORATIVE_NOTE}</span></div>}
   </>;

@@ -39,3 +39,25 @@
 .track3d-car-status { position: absolute; top: 10px; left: 10px; z-index: 1; display: grid; justify-items: start; gap: 4px; margin: 0; padding: 0; list-style: none; pointer-events: none; }
 .track3d-car-status li { display: flex; align-items: center; gap: 7px; padding: 4px 8px; border: 1px solid rgba(255, 255, 255, .16); background: rgba(11, 13, 16, .8); color: #e4e5e8; font: 10px var(--mono); letter-spacing: .3px; }
 .track3d-car-swatch { width: 10px; height: 10px; background: var(--car-color, #999); }
+
+/* Player: the 3D view and its control bar. The view can take focus, so the keyboard shortcuts work from it. */
+.track3d-stage:focus-visible { outline: 2px solid var(--red); outline-offset: -2px; }
+.track3d-bar { display: grid; gap: 10px; padding: 10px 12px; border: 1px solid var(--border); border-top: 0; background: #111118; }
+.track3d-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.track3d-camera { padding-top: 10px; border-top: 1px solid var(--border); }
+.track3d-play { display: grid; place-items: center; width: 38px; height: 34px; border: 1px solid var(--border-strong); background: #15151e; color: #fff; cursor: pointer; }
+.track3d-play:hover:not(:disabled) { border-color: var(--white); }
+.track3d-play:disabled { opacity: .45; cursor: default; }
+.track3d-controls button:focus-visible, .track3d-controls select:focus-visible, .track3d-controls input:focus-visible { outline: 2px solid var(--red); outline-offset: 1px; }
+.track3d-control { display: flex; align-items: center; gap: 7px; color: var(--muted); font: 9px var(--mono); letter-spacing: .6px; text-transform: uppercase; }
+.track3d-control select { min-height: 32px; padding: 0 8px; border: 1px solid var(--border-strong); background: #0d0f13; color: #eee; font: 12px var(--display); text-transform: none; letter-spacing: 0; cursor: pointer; }
+.track3d-control option { background: #15181e; color: #eee; }
+.track3d-slider { display: flex; flex: 1 1 260px; align-items: center; gap: 10px; min-width: 200px; }
+.track3d-slider input { flex: 1; min-width: 0; height: 24px; accent-color: var(--red); cursor: pointer; }
+.track3d-slider input:disabled { cursor: default; opacity: .5; }
+.track3d-modes { display: flex; }
+.track3d-modes button { min-height: 32px; padding: 0 11px; border: 1px solid var(--border-strong); background: #111118; color: #c5c5ca; font: 700 11px var(--display); letter-spacing: .6px; cursor: pointer; }
+.track3d-modes button + button { border-left: 0; }
+.track3d-modes button.active { border-color: var(--white); background: var(--white); color: #15151e; }
+.track3d-readout { min-width: 120px; color: #e4e5e8; font: 11px var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.track3d-shortcuts { flex-basis: 100%; margin: 0; color: var(--muted); font: 9px var(--mono); letter-spacing: .3px; }

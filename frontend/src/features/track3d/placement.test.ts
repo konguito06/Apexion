@@ -250,4 +250,10 @@ describe('overlaps', () => {
     expect(labelRows([at(1200), at(1203), at(1205), at(3000)], LENGTH, [])).toEqual([0, 1, 2, 0]);
     expect(labelRows([at(1200), at(1201, 'no_data'), at(1202)], LENGTH, [])).toEqual([0, 0, 1]);
   });
+
+  it('in distance mode, where every car is at the slider distance, keeps all four visible and their labels in four rows', () => {
+    const together = [at(1850), at(1850), at(1850), at(1850)];
+    expect(markOverlaps(together, LENGTH, [])).toEqual([true, true, true, true]);
+    expect(labelRows(together, LENGTH, [])).toEqual([0, 1, 2, 3]);
+  });
 });
