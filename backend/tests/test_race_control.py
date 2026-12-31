@@ -1,4 +1,5 @@
 import pandas as pd
+import pytest
 
 from app import race_control
 
@@ -67,3 +68,16 @@ def test_session_timing_carries_sectors_and_lap_flags():
     assert laps[0]["sector_1"] == 30 and laps[0]["personal_best"] is True
     assert laps[3]["deleted"] is True and laps[3]["deleted_reason"] == "TRACK LIMITS AT TURN 4"
     assert laps[2]["pit_out"] is True
+
+
+@pytest.mark.parametrize(("message", "kind"), [
+    ("VSC DEPLOYED", "vsc"),
+    ("VSC ENDING", "vsc_end"),
+    ("VIRTUAL SAFETY CAR DEPLOYED", "vsc"),
+    ("VIRTUAL SAFETY CAR ENDING", "vsc_end"),
+    ("SAFETY CAR DEPLOYED", "safety_car"),
+    ("SAFETY CAR THROUGH THE PIT LANE", "safety_car"),
+    ("SAFETY CAR IN THIS LAP", "safety_car_end"),
+])
+def test_safety_car_messages_distinguish_the_virtual_safety_car(message, kind):
+    assert race_control._classify("SafetyCar", "", message) == kind
