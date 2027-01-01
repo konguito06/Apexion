@@ -30,6 +30,8 @@ describe('stand-in car', () => {
     expect(body.steer).toHaveLength(2);
     const hubs = body.spin.map(wheel => wheel.getWorldPosition(new Vector3()));
     hubs.forEach(hub => expect(hub.y).toBeCloseTo(WHEEL_RADIUS_M, 6));
+    // Its tyres are a real 720 mm tyre, and spin rolls on that radius.
+    expect(body.wheelRadius).toBe(WHEEL_RADIUS_M);
     expect(hubs.filter(hub => hub.x > 0)).toHaveLength(2); // front axle ahead of the middle
     // Wheels stand outside the bodywork beside them: the open-wheel look.
     expect(Math.min(...hubs.map(hub => Math.abs(hub.z)))).toBeGreaterThan(0.7);

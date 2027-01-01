@@ -199,18 +199,29 @@ The spike showed that positions carry no side-to-side information (see Spike res
   - the body paint as its own material;
   - four separate wheel objects;
   - PBR materials.
-- **Preparation** happens at development time with the `gltf-transform` CLI (run through npx, not added as a dependency):
+- **Preparation** happens at development time with a script, `frontend/scripts/prepare-car-model.mjs` (`npm run car-model -- <source.gltf>`), that uses the `gltf-transform` libraries and `meshoptimizer` as exact-pinned dev dependencies. The first plan was the `gltf-transform` CLI through npx, but the CLI can't split the wheels or rename parts, and a script keeps the result reproducible (same input, same bytes). Targets:
   - reduce to at most 100k triangles if needed;
   - textures at most 2K, as WebP;
   - meshopt compression;
   - target size: 5 MB or less, loaded with drei `useGLTF` and the meshopt decoder.
-- **Paint:** the body material is cloned per car and recoloured. Carbon and tyre materials stay unchanged.
+- **Paint:** the body material is cloned per car and recoloured. Every other material is cloned per car unchanged, so one car can turn semi-transparent on its own; geometry is shared between cars.
 - **Wheels:**
-  - they turn by ∫ v / r dt, with r = 0.36 m;
+  - they turn by ∫ v / r dt, where r is the car's own tyre radius: 0.36 m for the stand-in (a real 720 mm tyre) and, for the model, its rolling radius measured from the file when it loads (about 0.383 m);
   - front wheels steer by δ = atan(3.6 m × κ(d)), clamped to ±20 °, where κ is the track curvature;
   - the viewer labels the steering as decoration.
 - **Stand-in car:** a low-poly car built from primitives, with the same wheel logic. It is used first during development, while the model loads, if loading fails, and on phones.
+- **Loading (task 7.5):** the cars start as stand-ins and switch to the model once drei's `useGLTF` (meshopt decoder, no Draco) has loaded and checked it. The loader sits in its own Suspense and error boundaries inside the scene, so nothing waits for it and a failed load leaves the stand-ins. A phone is the app's phone layout, `(max-width: 680px)`, read when the 3D view opens; phones never download the model. The file is in `public/`, referenced only from the lazily loaded scene chunk.
 - If no free model meets these conditions, implementation stops and asks before using the paid generic model.
+
+**Chosen model (task 7.4, checked 1 Jan 2027):** "Formula 1 2022 Car" by luis.adrian.villagrana, https://sketchfab.com/3d-models/formula-1-2022-car-65dcd974798f4f03be5cdf4f79e228d8, licensed CC BY 4.0. It ships as `frontend/public/models/f1-car.glb`, with its credits and list of changes in `frontend/public/models/CREDITS.md`. The checks:
+- **Licence:** CC BY 4.0 allows use on a public website, commercial or not, when the author is credited, the licence is linked and changes are indicated. The section shows the credit line next to the view from a shared constant (`CAR_MODEL_CREDIT` in `honesty.ts`), and the file's `asset.copyright` carries it too. About / Methodology will add it in task 10.4.
+- **Branding:** none. The source has no textures at all, only 13 plain colour materials, and orthographic renders of every side show no logos or numbers in the geometry. The livery is one white material.
+- **Body paint:** one material (`Livery1Mtl` in the source) covers all the bodywork, both wings included. It becomes `body-paint`.
+- **Wheels:** not separate in the source. The tread, the sidewalls, the wheel covers and the marks on the covers each sit in one mesh that spans all four wheels, and the wheel nuts are part of the black aero meshes. The script finds the four wheel centres from the tread, gives each wheel-part triangle to the nearest centre, moves any other piece that lies entirely inside a wheel (the four nuts) into that wheel, and puts each wheel under a node at its centre. The front uprights and brake ducts, with the small winglets over the front tyres, go under the front steering nodes, so they steer without spinning.
+- **PBR:** plain glTF metal-rough materials with constant factors. With no textures, the 2K WebP step doesn't apply.
+- **Size:** 79,914 triangles, so no reduction was needed; 1.33 MB after quantization and meshopt compression.
+- **Orientation and scale:** the source sits about 0.97° off straight in yaw and 0.17° in pitch, about 5× too big. The script squares it to its wheels and scales it to a 3.6 m wheelbase, the 2022 regulation maximum that most cars use, in the stand-in's frame: facing +x, y up, left towards −z, the middle of its length at the origin and the tyres touching y = 0. The stand-in and the steering length use the same 3.6 m. The model is then 5.35 m long, 2.22 m wide and 1.13 m tall, with tyres that roll on 0.383 m: still chunkier than a real 2022 car (about 5.6 m, 2.0 m, 0.95 m and 0.36 m), so no single scale matches every dimension, and the wheelbase is the one the motion depends on. 5.35 m is still about the 6 m of the overlap rule. Wheel spin uses the model's measured rolling radius, so the tread moves at the measured speed.
+- **Origin of the names:** some internal names in the source hint at another origin: a node is named after a team's car, and a material name contains another team's abbreviation. We can't verify where the geometry came from, and use it under the uploader's CC BY 4.0 licence as published on Sketchfab. None of those names ship: the script gives every node, mesh and material a neutral name and stops if a team name or a source name reaches the output. The terms review before the public launch (see Risks) should include this model.
 
 ### D11. Environment
 - **Track:** a ribbon mesh 6 m either side of the centreline along its normal, following `z`. Its tarmac texture repeats along `distance_m`. Track points map to three.js as (x, y, z) → (x, z, −y).
@@ -286,6 +297,6 @@ The cache folders can be deleted at any time and rebuild on demand. Compose gets
 
 ## Open Questions
 
-- Which free car model passes the licence and structure checks. Task 7.4 picks it and records it here; the specs don't depend on the choice.
+- Which free car model passes the licence and structure checks. Resolved by task 7.4: see D10, Chosen model.
 - Exact kerb lengths and camera distances. These are tuned visually during implementation.
 - Side-by-side battles in phase B. Because every car sits on the one reference line, two cars racing side by side will be drawn on top of each other in the full race replay (`add-3d-track-replay`). Phase B must decide how to handle that, for example transparency as in this change, a small sideways spread that is labelled as decoration, or labels only. This change does not decide it.

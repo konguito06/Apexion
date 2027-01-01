@@ -82,14 +82,14 @@
   Vitest for lap wrap, a 1.5 s gap (shown) and a 3 s gap (hidden in the middle), a pit-lane sample, two cars 3 m apart, negative distance at a standing start, and the distance-mode inversion.
 - [x] 7.2 Add the stand-in car (primitives, team colour, driver and lap label) driven by the helpers. Hide it with "no data" in long gaps and "in pit lane" on pit-lane samples, and draw cars within 6 m of each other semi-transparent.
 - [x] 7.3 Add wheel spin from speed and front-wheel steering from curvature, clamped to ±20 ° and labelled as decoration. Vitest for the angle helpers.
-- [ ] 7.4 Choose the free car model. Check that its licence allows a public, non-commercial website with credit, that it has no branding, and that it has a separate body-paint material and separate wheels. Record the model, author and licence in design.md. If none qualifies, stop and ask before using the paid model.
-- [ ] 7.5 Prepare the model with `gltf-transform` (at most 100k triangles, 2K WebP textures, meshopt, 5 MB or less) under `frontend/public/models/`. Load it in the section and paint each car's body. Keep the stand-in while loading, if loading fails, and on phones.
+- [x] 7.4 Choose the free car model. Check that its licence allows a public, non-commercial website with credit, that it has no branding, and that it has a separate body-paint material and separate wheels. Record the model, author and licence in design.md. If none qualifies, stop and ask before using the paid model. Done 2027-01-01: "Formula 1 2022 Car" by luis.adrian.villagrana, CC BY 4.0; see design.md, D10, Chosen model. Its wheels were not separate objects, so the preparation script splits them.
+- [x] 7.5 Prepare the model with `gltf-transform` (at most 100k triangles, 2K WebP textures, meshopt, 5 MB or less) under `frontend/public/models/`. Load it in the section and paint each car's body. Keep the stand-in while loading, if loading fails, and on phones. Done 2027-01-01: `npm run car-model` writes `f1-car.glb` (79,914 triangles, 1.33 MB, no textures); see design.md, D10.
 
 ## 8. Playback, slider and cameras
 
-- [ ] 8.1 Add the playback clock in refs: play/pause, speeds 0.25×–4×, finished cars waiting at the line, and keyboard shortcuts. Vitest for the clock logic.
-- [ ] 8.2 Add the slider with time (default) and distance modes. Switching modes keeps the first car in place, and distance-mode playback runs at the first lap's pace. Vitest.
-- [ ] 8.3 Add the orbit, trackside (choose a corner) and chase cameras, with instant changes when reduced motion is preferred.
+- [x] 8.1 Add the playback clock in refs: play/pause, speeds 0.25×–4×, finished cars waiting at the line, and keyboard shortcuts. Vitest for the clock logic.
+- [x] 8.2 Add the slider with time (default) and distance modes. Switching modes keeps the first car in place, and distance-mode playback runs at the first lap's pace. Vitest.
+- [x] 8.3 Add the orbit, trackside (choose a corner) and chase cameras, with instant changes when reduced motion is preferred.
 
 ## 9. Live panel and markers
 

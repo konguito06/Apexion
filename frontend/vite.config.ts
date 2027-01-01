@@ -7,6 +7,8 @@ const threeStack = /\/node_modules\/(three|three-stdlib|three-mesh-bvh|@react-th
 
 export default defineConfig({
   plugins: [react()],
+  // The car model (public/models) is fetched by URL at runtime; this lets its test import the file to check it.
+  assetsInclude: ['**/*.glb'],
   server: { proxy: { '/api': 'http://localhost:8000' } },
   build: {
     rollupOptions: {

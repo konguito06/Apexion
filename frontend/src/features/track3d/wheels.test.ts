@@ -10,6 +10,12 @@ describe('wheel spin', () => {
     expect(wheelSpinRate(0)).toBe(0);
   });
 
+  it('rolls on the tyre radius it is given (the model car\'s own)', () => {
+    expect(wheelSpinRate(100, 0.4)).toBeCloseTo(100 / 3.6 / 0.4, 9);
+    expect(advanceWheelAngle(0, 36, 0.04, 0.4)).toBeCloseTo(10 * 0.04 / 0.4, 9); // 10 m/s for 40 ms: 1 rad
+    expect(advanceWheelAngle(0, 36, 0.036)).toBeCloseTo(advanceWheelAngle(0, 36, 0.036, WHEEL_RADIUS_M), 12);
+  });
+
   it('does not spin without a speed', () => {
     expect(wheelSpinRate(null)).toBe(0);
     expect(advanceWheelAngle(1.2, null, 0.5)).toBe(1.2);
