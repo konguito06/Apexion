@@ -234,8 +234,9 @@ def test_a_pit_in_lap_keeps_its_pit_lane_samples_flagged_with_a_distance_that_ne
     assert result.distance[-1] > result.distance[np.flatnonzero(off_line)[0]]
     assert (f"{off_line.sum()} position samples are in the pit lane, on the timing feed's separate pit-lane line: the "
             "run of samples more than 2.5 m from the track centreline that starts the window of a pit-out lap or "
-            "ends the window of a pit-in lap, or any such run on either lasting more than 10 s. They are flagged "
-            "pit_lane, with distance still measured along the track centreline." in ls.notes(result, []))
+            "ends the window of a pit-in lap or of the driver's last lap, or any such run on a pit lap lasting more "
+            "than 10 s. They are flagged pit_lane, with distance still measured along the track centreline."
+            in ls.notes(result, []))
 
 
 def test_a_pit_in_lap_entering_a_pit_lane_15_m_off_flags_it_to_the_end_of_the_window():
@@ -338,6 +339,24 @@ def test_a_pit_lane_visit_in_the_middle_of_a_pit_lap_is_flagged_by_its_length():
         assert result.pit_lane[visit].all() == flagged and result.pit_lane[visit].any() == flagged
         assert result.pit_lane[-1] and not result.pit_lane[samples.t < 5.0].any()
         assert len(result.t) == len(samples.t)
+
+
+def test_a_drivers_last_lap_ending_in_the_pit_lane_is_flagged_without_a_pit_in_label():
+    shape = Shape(oval)
+    samples = pit_in_lap(shape, pit_lane_m=15.0)  # a qualifying session's final in-lap, with no next lap
+
+    result = ls.process_positions(samples, track_line(shape), last_lap=True)
+
+    assert result.pit_lane.tolist() == (offsets(shape, samples) > 2.5).tolist() and result.pit_lane[-1]
+
+
+def test_a_last_lap_ending_on_the_track_flags_nothing_even_after_a_long_off_line_run():
+    shape = Shape(oval)
+    samples, _ = off_line_between(shape, flying(shape)[0], 5.0, 35.0, 15.0)  # not at the end: not the pit lane
+
+    result = ls.process_positions(samples, track_line(shape), last_lap=True)
+
+    assert not result.pit_lane.any() and result.dropped == 0
 
 
 def test_a_long_off_line_run_on_a_lap_that_is_not_a_pit_lap_is_not_flagged():

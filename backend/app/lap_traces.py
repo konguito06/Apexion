@@ -157,8 +157,8 @@ def _build_trace(year: int, event: str, session: str | None, resolved: openf1.Op
     geometry = track.cached_track(year, event, session) or track.session_track(year, event, session, resolved,
                                                                                client, multiviewer)
     line = lap_samples.TrackLine.from_payload(geometry)
-    positions = lap_samples.process_positions(samples, line, pit_out=lap.has("pit_out"),
-                                             pit_in=lap.has("pit_in"))
+    positions = lap_samples.process_positions(samples, line, pit_out=lap.has("pit_out"), pit_in=lap.has("pit_in"),
+                                             last_lap=catalogue.lap(lap.driver, lap.lap + 1) is None)
     if not ((positions.t >= samples.t_start) & (positions.t <= samples.t_end)).any():
         raise openf1.NotFoundError(f"OpenF1 has no usable position data for lap {number} of {lap.driver}: every "
                                    "sample in the lap was a glitch.")

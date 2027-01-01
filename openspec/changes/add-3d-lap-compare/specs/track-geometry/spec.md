@@ -17,7 +17,7 @@ The API SHALL expose `GET /api/sessions/{year}/{event}/track?session=<name>` (de
 
 The centreline SHALL have at most 2 m between consecutive points. Its first point SHALL be on the start/finish line with `distance_m` 0, and its points SHALL follow the direction of travel. The list SHALL NOT repeat its first point at the end: the loop closes from the last point back to the first, so `distance_m` runs from 0 to `length_m` minus one spacing.
 
-In this capability, a clean lap is a lap with a lap time that is neither a pit-out nor a pit-in lap. A lap has position samples when at least 20 of them fall inside its lap window.
+In this capability, a clean lap is a lap with a lap time that is neither a pit-out nor a pit-in lap, as `lap-traces` labels them. A lap has position samples when at least 20 of them fall inside its lap window.
 
 Errors:
 - 422 and 404 as in session resolution;

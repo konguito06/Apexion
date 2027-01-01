@@ -10,8 +10,15 @@ Inputs are OpenF1 rows, already fetched: ``/drivers``, ``/laps``, ``/race_contro
   window ends at the next lap start, provided that comes within twice the session's median lap time; later than
   that the car stopped in between (in the garage, or for a red flag) and the lap's end is unknown. A lap with no end
   (or no start) is ``incomplete``: it cannot be traced.
-- **Pit and start laps:** ``pit_out`` from ``is_pit_out_lap``, ``pit_in`` from ``/pit`` ``lap_number``, and
-  ``standing_start`` on lap 1 of a race or sprint.
+- **Pit and start laps:** ``pit_out`` from ``is_pit_out_lap`` and ``standing_start`` on lap 1 of a race or sprint.
+  ``pit_in`` marks the lap that ends in the pit lane: a lap whose next lap (same driver, next number) is a pit-out
+  lap. ``/pit`` ``lap_number`` is not used for that, because what it names depends on the session: in races it is
+  the in-lap, but in Monaco 2024 and Suzuka 2025 qualifying it is the pit-out lap that follows (its ``date`` is
+  that lap's start), and at the start of a qualifying session it names lap 1 for leaving the garage. Only a
+  driver's last lap, which has no next lap, takes ``pit_in`` from ``/pit``, and then not from a row dated within
+  1 s of that lap's start (a row that marks the lap's start, as in those qualifying sessions). A lap can be both
+  ``pit_out`` and ``pit_in``; a red flag that brings the cars into the pit lane is a pit-in lap when the lap after
+  it is a pit-out lap, as at Monaco 2024.
 - **Neutralisations:** race control messages classified by ``race_control._classify`` give periods: safety car
   until "safety car in this lap", VSC until "VSC ending", red flag until the next restart message (or, failing
   that, the next track-wide green flag). A red flag ends an open safety car or VSC, and a safety car ends an open
@@ -45,6 +52,7 @@ NEUTRALISATIONS = ("safety_car", "vsc", "red_flag")
 STANDING_START_SESSIONS = ("R", "S")  # race and sprint
 QUALIFYING_SESSIONS = ("Q", "SQ")
 DELETED_TIME_TOLERANCE_S = 0.0015  # lap times and race control times both have millisecond precision
+PIT_ROW_AT_START_S = 1.0  # a /pit row dated this close to a lap's start marks that lap's start
 MAX_INFERRED_LAP_FACTOR = 2.0  # a lap without a time ends at the next lap's start only within 2x the median lap
 
 _CAR = re.compile(r"\bCAR (\d+)\b")
@@ -123,7 +131,7 @@ def build_catalogue(session_code: str, drivers: list[dict], laps: list[dict], me
     by_number = {driver.number: driver for driver in known}
     for number in sorted({number for number, _ in rows} - set(by_number)):
         by_number[number] = Driver(number, str(number), None, None, None)  # laps without a /drivers entry
-    pit_in = {(_int(row.get("driver_number")), _int(row.get("lap_number"))) for row in pits if isinstance(row, dict)}
+    pit_in = pit_in_laps(laps, pits)
     times = [duration for row in rows.values() if (duration := _float(row.get("lap_duration"))) and duration > 0]
     longest = MAX_INFERRED_LAP_FACTOR * statistics.median(times) if times else math.inf
 
@@ -189,6 +197,29 @@ def build_catalogue(session_code: str, drivers: list[dict], laps: list[dict], me
     rank = {driver.number: index for index, driver in enumerate(ordered)}
     result.sort(key=lambda lap: (rank[lap.driver_number], lap.lap))
     return Catalogue(drivers=tuple(ordered), laps=tuple(result), fastest=fastest, periods=tuple(periods))
+
+
+def pit_in_laps(laps: Iterable[Any], pits: Iterable[Any]) -> set[tuple[int, int]]:
+    """``(car number, lap number)`` of every pit-in lap (see the module docstring): the lap before a pit-out lap,
+    or a driver's last lap that ``/pit`` names with a row not dated within ``PIT_ROW_AT_START_S`` of its start."""
+    rows = _lap_rows(laps)
+    named: dict[tuple[int, int], list[datetime | None]] = {}
+    for row in pits:
+        if isinstance(row, dict):
+            key = (_int(row.get("driver_number")), _int(row.get("lap_number")))
+            named.setdefault(key, []).append(parse_time(row.get("date")))
+    result = set()
+    for (number, lap_number), row in rows.items():
+        following = rows.get((number, lap_number + 1))
+        if following is not None:
+            if following.get("is_pit_out_lap"):
+                result.add((number, lap_number))
+            continue
+        start = parse_time(row.get("date_start"))
+        for moment in named.get((number, lap_number), ()):
+            if moment is None or start is None or (moment - start).total_seconds() > PIT_ROW_AT_START_S:
+                result.add((number, lap_number))
+    return result
 
 
 def is_valid(lap: Lap) -> bool:

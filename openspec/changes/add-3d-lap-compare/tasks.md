@@ -18,13 +18,13 @@
 ## 3. Track geometry
 
 - [x] 3.1 Build the centreline from the session's laps:
-  - pick the three fastest clean laps (a lap time, not pit-in or pit-out), from different drivers where possible, and fetch their `/location`;
+  - pick the three fastest clean laps (a lap time, not pit-in or pit-out as the lap catalogue labels them), from different drivers where possible, and fetch their `/location`;
   - decimetres to metres, a provisional line from the fastest lap, windowed projection of all three laps onto it, and the median lateral offset per metre;
   - close the merged points, fit a closed centripetal Catmull-Rom spline and resample every 1 m;
   - start/finish line from the median of the lap-start crossings.
 
   Pytest on a synthetic oval with three noisy laps: closure, spacing of 2 m or less, start point, and a figure-eight track that crosses itself.
-- [x] 3.2 Handle thin position data: skip clean laps without position samples and build from the rest, fall back to the same driver's laps when fewer than three drivers have clean laps, and raise a not-found error when no clean lap has positions, with a `detail` saying the session has no position data to build the track from. Pytest for one lap missing, a single driver, and no positions at all.
+- [x] 3.2 Handle thin position data: skip clean laps without position samples and build from the rest, fall back to the same driver's laps when fewer than three drivers have clean laps, exclude the lap before a pit-out lap rather than the lap `/pit` names, and raise a not-found error when no clean lap has positions, with a `detail` saying the session has no position data to build the track from. Pytest for one lap missing, a single driver, and no positions at all.
 - [x] 3.3 Add elevation from the same laps' `z`: median per metre, a 50 m running median, a 20 % gradient clamp, lowest point at 0, and `elevation_source`. Pytest for a hill, a flat track, missing `z`, and a one-sample drop at a crossover.
 - [x] 3.4 Add curvature, the start/finish heading, and corners and `rotation_deg` from MultiViewer: corner position projected onto the centreline, `side`, ordering and `corners_source`. When MultiViewer fails: no corners, `rotation_deg` 0 and `corners_source` `none`. Pytest with fixture corners on a synthetic track that has one left and one right bend, and with MultiViewer failing.
 - [x] 3.5 Add `GET /api/sessions/{year}/{event}/track` with the disk cache under `backend/.cache/track/`, the honesty fields, and 404/422/503 responses. The route fetches the three laps' `/location` through the OpenF1 client, so those responses are cached like the rest. A track with `corners_source` `none` is kept in memory for 10 minutes and never written to disk. API tests on synthetic laps: 95 % of the fastest lap within 1 m, `length_m` within 2 % of the speed-integrated distance, 404 with no positions, and a MultiViewer outage that is not cached on disk and gains corners on a rebuild.
@@ -35,19 +35,19 @@
   - drivers with team colours;
   - laps with times, sectors and lap windows (a window never runs past the driver's next lap start, whatever the source's lap time);
   - qualifying phase;
-  - labels: fastest, personal best, pit out/in, standing start, safety car / VSC / red flag (through `race_control._classify`), deleted and incomplete.
+  - labels: fastest, personal best, pit out, pit in (the lap before a pit-out lap, or a driver's last lap that `/pit` names after its start; never `/pit` alone otherwise), standing start, safety car / VSC / red flag (through `race_control._classify`), deleted and incomplete.
 
-  Pytest with fixture JSON for a race with a safety car and a qualifying session with a deleted lap, and a pit-out lap whose lap time counts a garage stay before its start.
+  Pytest with fixture JSON for a race with a safety car and a qualifying session with a deleted lap, and a pit-out lap whose lap time counts a garage stay before its start; for `pit_in`, a qualifying `/pit` row that names the pit-out lap or lap 1, a race row that names the in-lap, a `/pit` row with no pit-out lap after it, a lap that is both pit-out and pit-in, a red-flag return to the pit lane, and a driver's last lap with and without a `/pit` row.
 - [x] 4.2 Add `GET /api/sessions/{year}/{event}/lap-traces`. API tests for 200, 422 (2022, practice), 404 and 503.
 - [x] 4.3 Build one lap's trace:
   - samples for the lap window ±2 s, unit conversion and lap-relative `t_s`;
   - distance by windowed projection, negative before the line and never decreasing;
   - a glitch filter whose dropped count goes in `notes`: samples implying more than 400 km/h, and samples more than three track widths from the centreline that are not in the pit lane;
-  - on laps labelled `pit_out` or `pit_in`, the run of samples more than 2.5 m from the centreline (a dip of up to two samples does not end it) that holds the window's first sample (`pit_out`) or last sample (`pit_in`), or that lasts more than 10 s, kept with `pit_lane: true`, their distance still projected and never decreasing; other off-line runs not flagged;
+  - on laps labelled `pit_out` or `pit_in` (and at the end of a driver's last lap), the run of samples more than 2.5 m from the centreline (a dip of up to two samples does not end it) that holds the window's first sample (`pit_out`) or last sample (`pit_in`, last lap), or that lasts more than 10 s on a pit lap, kept with `pit_lane: true`, their distance still projected and never decreasing; other off-line runs not flagged;
   - brake 1 when the source value is above 0, else 0;
   - channel availability and the fixed `notes` (brake on/off, sample rate, single reference line, ±0.1 s along the track).
 
-  Pytest for a dropout, a glitch, a pit-in lap entering a pit lane 100 m and 15 m off, a pit-out lane 3.5 to 5 m off, a pit-lane run with a one-sample dip, an off-line episode mid-way through a pit lap, a pit-lane visit mid-way through a pit lap (9, 11 and 30 s), a lap that is not a pit lap 15 m off, a brake value of 104, a standing start and a track that crosses itself.
+  Pytest for a dropout, a glitch, a pit-in lap entering a pit lane 100 m and 15 m off, a pit-out lane 3.5 to 5 m off, a pit-lane run with a one-sample dip, an off-line episode mid-way through a pit lap, a pit-lane visit mid-way through a pit lap (9, 11 and 30 s), a lap that is not a pit lap 15 m off, a driver's last lap ending in the pit lane or on the track, a brake value of 104, a standing start and a track that crosses itself.
 - [x] 4.4 Detect driving events on the source car samples, with `uncertainty_m` and one corner per braking zone: the corner nearest the zone's `min_speed` (within 300 m either way), else the one within 300 m ahead of its `brake_on`, else null. Pytest for a braking zone, a single-sample blip, a lift without braking, a zone whose `throttle_on` lies nearer the next corner, a zone without a `min_speed`, and a track without corners.
 - [x] 4.5 Add `GET /api/sessions/{year}/{event}/lap-traces/{driver}/{lap}` with `detection_rules`, `notes` and provenance. API tests for 200, an unknown driver or lap (404), an incomplete lap (404), and DRS unavailable in 2026.
 

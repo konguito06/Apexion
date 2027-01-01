@@ -5,18 +5,24 @@ or smoothed, and gaps stay gaps.
 
 Position samples, in this order:
 
-1. **Pit lane:** only on a lap labelled ``pit_out`` or ``pit_in``. The feed snaps on-track positions to one
-   reference line, so they sit within 1 m of the centreline (0.97 m at most over the fastest clean lap of each
-   driver at Las Vegas 2026, Suzuka 2025 and Monaco 2024), while in the pit lane the car is on a separate
-   pit-lane line, 3.3 m (beside Monaco's start straight) to 26.4 m (Las Vegas) from it. A sample more than 2.5 m
-   from the centreline is off the line. Consecutive off-line samples form a run, and a dip of at most two samples
-   back on the line does not end it (the feed sometimes snaps a pit-lane sample onto the track line). On a
-   ``pit_out`` lap the run holding the first sample of the window is the pit lane, and on a ``pit_in`` lap the
-   run holding the last one; a lap with both labels has both. So is any off-line run on either kind of lap that
-   lasts more than 10 s, wherever it lies: a pit-lane visit in the middle of the window. Those samples are kept
-   and flagged ``pit_lane``. Shorter runs elsewhere are not flagged: a pit lap can leave the line on the track too
-   (Monaco 2024 qualifying showed 6-10 m for about a second at 600 m on two pit laps; the longest such run
-   on a pit lap of the sessions measured lasted 3.9 s).
+1. **Pit lane:** on pit laps (labelled ``pit_out`` or ``pit_in``) and on a driver's last lap of the session. The
+   feed snaps on-track positions to one reference line, so they sit within 1 m of the centreline (0.97 m at most
+   over the fastest clean lap of each driver at Las Vegas 2026, Suzuka 2025 and Monaco 2024), while in the pit
+   lane the car is on a separate pit-lane line, 3.3 m (beside Monaco's start straight) to 26.4 m (Las Vegas) from
+   it. A sample more than 2.5 m from the centreline is off the line. Consecutive off-line samples form a run, and
+   a dip of at most two samples back on the line does not end it (the feed sometimes snaps a pit-lane sample onto
+   the track line). These runs are the pit lane, kept and flagged ``pit_lane``:
+
+   - on a ``pit_out`` lap, the run holding the first sample of the window;
+   - on a ``pit_in`` lap, the run holding the last sample; a lap with both labels has both;
+   - on a driver's last lap, the run holding the last sample too: with no next lap the catalogue cannot tell
+     whether it ends in the pit lane (13 final laps do in Suzuka 2025 qualifying; in the races checked every
+     final lap ends on the track);
+   - on a pit lap, any run lasting more than 10 s, wherever it lies: a pit-lane visit inside the window.
+
+   Shorter runs elsewhere are not flagged: a pit lap can leave the line on the track too (Monaco 2024 qualifying
+   showed 6-10 m for about a second at 600 m on two pit laps; the longest such run on a pit lap of the sessions
+   measured lasted 3.9 s).
 2. **Far from the track:** any other sample more than three track widths (36 m) from the centreline is a glitch
    and is dropped, on pit laps too.
 3. **Too fast:** the largest set of samples in which no step from one kept sample to the next implies more than
@@ -125,16 +131,16 @@ class Positions:
         return self.dropped_far + self.dropped_fast
 
 
-def process_positions(samples: LapSamples, track: TrackLine, pit_out: bool = False,
-                      pit_in: bool = False) -> Positions:
+def process_positions(samples: LapSamples, track: TrackLine, pit_out: bool = False, pit_in: bool = False,
+                      last_lap: bool = False) -> Positions:
     """Filter, flag and measure one lap's position samples (see the module docstring). ``pit_out`` and ``pit_in``
-    are the lap's labels."""
+    are the lap's labels; ``last_lap`` says the driver has no later lap in the session."""
     t, xyz = np.asarray(samples.t, dtype=float), np.asarray(samples.xyz, dtype=float).reshape(-1, 3)
     if not len(t):
         empty = np.empty(0)
         return Positions(empty, np.empty((0, 3)), empty, np.empty(0, dtype=bool), 0, 0)
     offset = track.line.nearest(xyz[:, :2]).distance
-    pit_lane = pit_lane_samples(offset, t, pit_out, pit_in)
+    pit_lane = pit_lane_samples(offset, t, pit_out, pit_in, last_lap)
     far = (offset > MAX_OFFSET_M) & ~pit_lane
     keep, dropped_far = ~far, int(far.sum())
     kept = np.flatnonzero(keep)
@@ -160,15 +166,16 @@ def off_line_runs(offset: np.ndarray) -> list[tuple[int, int]]:
     return runs
 
 
-def pit_lane_samples(offset: np.ndarray, t: np.ndarray, pit_out: bool, pit_in: bool) -> np.ndarray:
+def pit_lane_samples(offset: np.ndarray, t: np.ndarray, pit_out: bool, pit_in: bool,
+                     last_lap: bool = False) -> np.ndarray:
     """Which samples are in the pit lane: on a ``pit_out`` lap the off-line run holding the first sample, on a
-    ``pit_in`` lap the one holding the last sample, and on either any off-line run lasting more than
-    ``PIT_VISIT_S`` (see the module docstring)."""
+    ``pit_in`` lap or a driver's last lap the one holding the last sample, and on a pit lap any off-line run
+    lasting more than ``PIT_VISIT_S`` (see the module docstring)."""
     count = len(offset)
     flagged = np.zeros(count, dtype=bool)
-    for first, last in off_line_runs(offset) if pit_out or pit_in else ():
-        if ((pit_out and first == 0) or (pit_in and last == count - 1)
-                or float(t[last] - t[first]) > PIT_VISIT_S):
+    for first, last in off_line_runs(offset) if pit_out or pit_in or last_lap else ():
+        if ((pit_out and first == 0) or ((pit_in or last_lap) and last == count - 1)
+                or ((pit_out or pit_in) and float(t[last] - t[first]) > PIT_VISIT_S)):
             flagged[first:last + 1] = True
     return flagged
 
@@ -277,7 +284,8 @@ def notes(positions: Positions, car_channels: Sequence[dict]) -> list[str]:
         result.append(f"{_count(in_pit_lane, 'position sample is', 'position samples are')} in the pit lane, on the "
                       "timing feed's separate pit-lane line: the run of samples more than "
                       f"{OFF_LINE_M:g} m from the track centreline that starts the window of a pit-out lap or ends "
-                      f"the window of a pit-in lap, or any such run on either lasting more than {PIT_VISIT_S:g} s. "
+                      f"the window of a pit-in lap or of the driver's last lap, or any such run on a pit lap lasting "
+                      f"more than {PIT_VISIT_S:g} s. "
                       "They are flagged pit_lane, with distance still measured along the track centreline.")
     gaps = np.diff(positions.t)
     long_gaps = gaps[gaps > LONG_GAP_S]

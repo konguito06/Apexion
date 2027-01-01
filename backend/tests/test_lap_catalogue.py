@@ -163,6 +163,72 @@ def test_a_lap_without_a_time_followed_by_a_much_later_lap_is_incomplete():
     assert ver_4.qualifying_phase == 1
 
 
+def run_of(laps, pits=(), messages=(), code="Q"):
+    """A catalogue for driver 16 from ``(lap number, start s, lap time s, pit-out)`` tuples and ``/pit`` rows given
+    as ``(lap number, date s)`` (``None`` for no date)."""
+    drivers = [{"driver_number": 16, "name_acronym": "LEC"}]
+    rows = [{"driver_number": 16, "lap_number": number, "date_start": at(start), "lap_duration": duration,
+             "is_pit_out_lap": pit_out} for number, start, duration, pit_out in laps]
+    pit_rows = [{"driver_number": 16, "lap_number": number, **({} if date is None else {"date": at(date)})}
+                for number, date in pits]
+    return lc.build_catalogue(code, drivers, rows, list(messages), pit_rows)
+
+
+def pit_laps(result):
+    return [(lap.lap, [label for label in lap.labels if label in ("pit_out", "pit_in")]) for lap in result.laps]
+
+
+def test_qualifying_pit_rows_naming_the_pit_out_lap_label_the_lap_before_it():
+    # Monaco 2024 qualifying: /pit names lap 1 for leaving the garage and the pit-out lap 6, each dated at that
+    # lap's start; lap 5 is the in-lap that ends in the pit lane.
+    laps = [(1, 0, 107.0, True), (2, 107, 73.0, False), (3, 180, 97.0, False), (4, 277, 72.5, False),
+            (5, 349.5, 116.0, False), (6, 465.5, 102.5, True), (7, 568, 71.7, False)]
+
+    result = run_of(laps, pits=[(1, 0.1), (6, 465.6)])
+
+    assert pit_laps(result) == [(1, ["pit_out"]), (2, []), (3, []), (4, []), (5, ["pit_in"]), (6, ["pit_out"]),
+                                (7, [])]
+
+
+def test_race_pit_rows_naming_the_in_lap_agree_with_the_next_lap_rule():
+    laps = [(16, 0, 95.0, False), (17, 95, 118.0, False), (18, 213, 120.0, True), (19, 333, 94.0, False)]
+
+    assert pit_laps(run_of(laps, pits=[(17, 215.0)], code="R")) == [(16, []), (17, ["pit_in"]), (18, ["pit_out"]),
+                                                                    (19, [])]
+
+
+def test_a_pit_row_alone_does_not_make_a_pit_in_lap_when_the_next_lap_is_not_a_pit_out_lap():
+    laps = [(4, 0, 95.0, False), (5, 95, 95.0, False), (6, 190, 95.0, False)]
+
+    assert pit_laps(run_of(laps, pits=[(4, 96.0)], code="R")) == [(4, []), (5, []), (6, [])]
+
+
+def test_a_lap_that_leaves_and_comes_straight_back_in_is_both_pit_out_and_pit_in():
+    laps = [(1, 0, 110.0, True), (2, 110, 130.0, True), (3, 240, 88.0, False)]
+
+    assert pit_laps(run_of(laps)) == [(1, ["pit_out", "pit_in"]), (2, ["pit_out"]), (3, [])]
+
+
+def test_a_red_flag_that_brings_the_cars_into_the_pit_lane_makes_a_pit_in_lap():
+    # Monaco 2024 race: red flag on lap 1, the cars wait in the pit lane, and lap 2 leaves it at the restart.
+    laps = [(1, 0, None, False), (2, 7.6, 177.9, True), (3, 185.5, 84.6, False)]
+    flag = [message(3, "RED FLAG", "Flag", "RED"), message(5, "RACE WILL RESUME", "Other")]
+
+    result = run_of(laps, pits=[(1, 8.5)], messages=flag, code="R")
+
+    assert result.lap("LEC", 1).labels == ["pit_in", "standing_start", "red_flag"]
+    assert result.lap("LEC", 2).labels[:1] == ["pit_out"]
+
+
+def test_a_drivers_last_lap_takes_pit_in_from_pit_unless_the_row_marks_its_start():
+    laps = [(20, 0, 95.0, False), (21, 95, 120.0, False)]
+
+    assert pit_laps(run_of(laps, pits=[(21, 217.0)], code="R"))[-1] == (21, ["pit_in"])  # retired into the pits
+    assert pit_laps(run_of(laps, pits=[(21, None)], code="R"))[-1] == (21, ["pit_in"])  # no date to check
+    assert pit_laps(run_of(laps, pits=[(21, 95.1)]))[-1] == (21, [])  # a row that marks lap 21's start
+    assert pit_laps(run_of(laps))[-1] == (21, [])  # nothing says so: the trace checks its positions instead
+
+
 def garage_run(pit_out_duration=420.0):
     """One driver's laps as Suzuka 2025 qualifying gives them: an in-lap (lap 3) ending in the pit lane at 124 s,
     300 s in the garage, then a pit-out lap (lap 4) whose date_start is the pit exit and whose lap_duration counts

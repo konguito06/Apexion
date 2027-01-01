@@ -14,7 +14,7 @@ The API SHALL expose `GET /api/sessions/{year}/{event}/lap-traces?session=<name>
 
 `labels` SHALL contain any of the following, always in this order:
 - `fastest`, `personal_best`;
-- `pit_out`, `pit_in`;
+- `pit_out` (the source's pit-out flag), `pit_in` (the lap that ends in the pit lane: the lap before the same driver's pit-out lap, or a driver's last lap that `/pit` names with a row not dated within 1 s of that lap's start; never from `/pit` alone for a lap that has a next lap);
 - `standing_start` (lap 1 of a race or sprint);
 - `safety_car`, `vsc`, `red_flag` (when that neutralisation overlaps the lap);
 - `deleted` (race control deleted the lap time);
@@ -97,7 +97,7 @@ Samples SHALL be the source's own samples. They are converted to metres, seconds
 
 Glitches and the pit lane:
 - Position samples implying a speed above 400 km/h SHALL be dropped as glitches. The implied speed is the straight-line distance between two samples over the time between them plus 0.2 s, because each timestamp is only good to about ±0.1 s. The largest set of samples in which no step between consecutive kept samples is too fast is kept, so a glitch is dropped rather than the good samples around it.
-- On laps labelled `pit_in` or `pit_out`, a position sample more than 2.5 m from the centreline is off the line. Consecutive off-line samples form a run; up to two consecutive samples back within 2.5 m inside a run SHALL NOT end it. On a `pit_out` lap the run containing the first sample of the lap window, and on a `pit_in` lap the run containing the last sample, SHALL be kept and returned with `pit_lane` true (a lap with both labels gets both), and so SHALL any off-line run on either kind of lap that lasts more than 10 s (a pit-lane visit in the middle of the window). Other off-line runs SHALL NOT be flagged. Every other sample SHALL have `pit_lane` false.
+- On laps labelled `pit_in` or `pit_out`, and on a driver's last lap, a position sample more than 2.5 m from the centreline is off the line. Consecutive off-line samples form a run; up to two consecutive samples back within 2.5 m inside a run SHALL NOT end it. On a `pit_out` lap the run containing the first sample of the lap window, and on a `pit_in` lap the run containing the last sample, SHALL be kept and returned with `pit_lane` true (a lap with both labels gets both), and so SHALL the run containing the last sample of a driver's last lap, and any off-line run on a `pit_in` or `pit_out` lap that lasts more than 10 s (a pit-lane visit in the middle of the window). Other off-line runs SHALL NOT be flagged. Every other sample SHALL have `pit_lane` false.
 - Any position sample lying more than three track widths (36 m) from the centreline that is not flagged `pit_lane` SHALL also be dropped as a glitch, on every lap.
 - `notes` SHALL state how many samples were dropped, including when none were, and why.
 
@@ -138,6 +138,14 @@ A channel whose values are all null SHALL be listed with `available` false, so c
 #### Scenario: Pit-lane sample snapped onto the track line
 - **WHEN** a single position sample inside the pit lane of a `pit_in` lap lies on the centreline
 - **THEN** it is returned with `pit_lane` true, like the samples around it
+
+#### Scenario: In-lap in qualifying
+- **WHEN** a driver's lap 5 ends in the pit lane, lap 6 is a pit-out lap, and `/pit` names lap 6 with a `date` at lap 6's start
+- **THEN** lap 5 is labelled `pit_in` and lap 6 `pit_out` only
+
+#### Scenario: Last lap ending in the pit lane
+- **WHEN** a client requests a driver's last lap of a qualifying session, with no `pit_in` label, whose last position samples lie 15 m from the centreline
+- **THEN** those samples are returned with `pit_lane` true
 
 #### Scenario: Pit-lane visit in the middle of a pit lap
 - **WHEN** on a `pit_in` lap position samples lie 15 m from the centreline for 30 s in the middle of the window

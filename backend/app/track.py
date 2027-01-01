@@ -36,6 +36,7 @@ from typing import Any
 import numpy as np
 
 from . import openf1
+from .lap_catalogue import pit_in_laps
 from .track_geometry import (
     MIN_LAP_SAMPLES,
     Centreline,
@@ -54,7 +55,7 @@ MULTIVIEWER_URL = "https://api.multiviewer.app/api/v1"
 MULTIVIEWER_RETRIES = 2  # decoration only: give up sooner than for OpenF1
 MULTIVIEWER_TIMEOUT_SECONDS = 10.0
 CACHE_DIR = Path(__file__).resolve().parents[1] / ".cache" / "track"
-SCHEMA_VERSION = 1  # bump when the payload changes, so old files are ignored
+SCHEMA_VERSION = 2  # bump when the payload changes, so old files are ignored
 CORNERLESS_TTL_SECONDS = 600.0
 WIDTH_M = 12.0  # nominal, not measured
 COORDINATE_NOTE = (
@@ -110,11 +111,12 @@ class TrackGeometry:
 
 
 def clean_laps(laps: list[dict], pits: list[dict]) -> list[SourceLap]:
-    """Laps with a lap time and a start time that are neither pit-out nor pit-in laps, fastest first.
+    """Laps with a lap time and a start time that are neither pit-out nor pit-in laps (pit-in as the lap catalogue
+    finds them, ``lap_catalogue.pit_in_laps``), fastest first.
 
     Deleted laps count: their positions are matched to the same reference line as every other lap.
     """
-    pit_in = {(_int(row.get("driver_number")), _int(row.get("lap_number"))) for row in pits if isinstance(row, dict)}
+    pit_in = pit_in_laps(laps, pits)
     result = []
     for row in laps:
         if not isinstance(row, dict) or row.get("is_pit_out_lap"):
