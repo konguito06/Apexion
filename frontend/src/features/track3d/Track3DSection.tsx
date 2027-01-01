@@ -3,7 +3,7 @@ import { CircleHelp, RefreshCw, Rotate3d } from 'lucide-react';
 import { ApiError } from '../../api';
 import { ErrorBoundary } from '../../components/ErrorBoundary';
 import { loadLapCatalogue, loadLapTrace, loadTrack } from './api';
-import { DECORATIVE_NOTE } from './honesty';
+import { CAR_MODEL_CREDIT, DECORATIVE_NOTE } from './honesty';
 import { LapPicker } from './LapPicker';
 import { tracksideAvailable, type CameraChoice, type CameraMode } from './camera';
 import { CameraControls } from './CameraControls';
@@ -135,8 +135,18 @@ function CompareLaps({ year, event, session }: Track3DSectionProps) {
           cars={cars} carKey={chosenKey} onCarChange={setFollowKey}/>
       </div>}
     </div>
-    {track.status === 'ready' && <div className="data-provenance"><b>{track.data.provider}</b><span>{track.data.data_source}</span>{laps && <span>{laps.data_source}</span>}<span>{DECORATIVE_NOTE}</span></div>}
+    {track.status === 'ready' && <div className="data-provenance"><b>{track.data.provider}</b><span>{track.data.data_source}</span>{laps && <span>{laps.data_source}</span>}<span>{DECORATIVE_NOTE}</span><CarModelCredit/></div>}
   </>;
+}
+
+/**
+ * The car model's credit, next to the view that shows it, as its licence (CC BY 4.0) asks: the licence file's words,
+ * with the addresses as links, what the car is, and the changes made.
+ */
+function CarModelCredit() {
+  const { title, titleUrl, author, authorUrl, licence, licenceUrl, note, changes } = CAR_MODEL_CREDIT;
+  const link = (href: string, text: string) => <a href={href} target="_blank" rel="noreferrer">{text}</a>;
+  return <span className="track3d-credit">Car model: {note} This work is based on "{link(titleUrl, title)}" by {link(authorUrl, author)} licensed under {link(licenceUrl, licence)}. {changes}</span>;
 }
 
 function Status({ children }: { children: ReactNode }) {

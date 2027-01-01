@@ -16,7 +16,7 @@ import Track3DSection from './Track3DSection';
 import { track3dSupport } from './support';
 import { clearTrack3DCache } from './api';
 import { catalogueFixture, trackFixture, traceFixture } from './fixtures';
-import { DECORATIVE_NOTE } from './honesty';
+import { CAR_MODEL_CREDIT, DECORATIVE_NOTE } from './honesty';
 
 beforeEach(() => { stub.webgl = true; stub.sceneThrows = false; });
 afterEach(() => { cleanup(); clearTrack3DCache(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -98,6 +98,20 @@ describe('Track3DSection selection states', () => {
     // Kerbs, width, grass and sky are described as decoration next to the provenance.
     expect(screen.getByText(DECORATIVE_NOTE)).toBeTruthy();
     expect(DECORATIVE_NOTE).toContain('kerbs, placed from corner positions');
+  });
+
+  it('credits the car model next to the view, with links to the model, its author and its licence', async () => {
+    stubSession();
+    renderSession();
+    await screen.findByTestId('scene');
+    const credit = screen.getByRole('link', { name: CAR_MODEL_CREDIT.title }).closest('span')!;
+    expect(credit.textContent).toBe(`Car model: ${CAR_MODEL_CREDIT.note} This work is based on "Formula 1 2022 Car" by luis.adrian.villagrana licensed under CC-BY-4.0. ${CAR_MODEL_CREDIT.changes}`);
+    const links = within(credit).getAllByRole('link');
+    expect(links.map(link => link.getAttribute('href'))).toEqual([CAR_MODEL_CREDIT.titleUrl, CAR_MODEL_CREDIT.authorUrl, CAR_MODEL_CREDIT.licenceUrl]);
+    links.forEach(link => expect(link.getAttribute('rel')).toBe('noreferrer'));
+    // It sits with the provenance notes, next to the decorative elements, which still include the steering.
+    expect(credit.parentElement).toBe(screen.getByText(DECORATIVE_NOTE).parentElement);
+    expect(DECORATIVE_NOTE).toContain('front-wheel steering');
   });
 });
 

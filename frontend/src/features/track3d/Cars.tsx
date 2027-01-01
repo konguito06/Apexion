@@ -1,6 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
+import { useGLTF } from '@react-three/drei';
 import { Group, Sprite, SpriteMaterial, type CanvasTexture } from 'three';
+import { ErrorBoundary } from '../../components/ErrorBoundary';
+import { buildModelCar, CAR_MODEL_URL, carTemplateFor, prepareCarTemplate, shouldLoadCarModel, type CarModelState, type CarTemplate } from './carModel';
 import type { CarStatus } from './CarStatusList';
 import { emptySample, sampleCentreline, type Centreline } from './geometry';
 import { formatTime } from '../../time';
@@ -10,7 +13,7 @@ import {
   type CarVisibility, type ChannelValues, type Placement,
 } from './placement';
 import { labelTexture } from './sceneObjects';
-import { buildStandInCar, createStandInParts, disposeStandInParts, poseWheels, setCarOverlapped, type CarBody, type StandInParts } from './standInCar';
+import { buildStandInCar, createStandInParts, disposeStandInParts, poseWheels, setCarOverlapped, type CarBody } from './standInCar';
 import type { LapTrace, SceneCar } from './types';
 import { advanceWheelAngle, steeringAngle } from './wheels';
 
@@ -42,6 +45,9 @@ type CarRig = {
 
 type TracedCar = SceneCar & { trace: LapTrace };
 
+/** Builds one car's body in its colour: the model once loaded, the stand-in otherwise. */
+type BuildBody = (color: string, castShadow: boolean) => CarBody;
+
 const NOT_REGISTERED: Placement = { visibility: 'no_data', distance: Number.NaN, nearestGap: Infinity };
 
 export type CarsProps = {
@@ -50,6 +56,8 @@ export type CarsProps = {
   /** Read every frame; each change asks for one frame. */
   playback: PlaybackTime;
   shadows: boolean;
+  /** A phone-sized screen: the cars stay stand-ins and the model is never downloaded. */
+  phone: boolean;
   /** Called when a car is added or removed, or is hidden or shown again; never on every frame. */
   onStatus: (statuses: CarStatus[]) => void;
 };
@@ -59,12 +67,22 @@ export type CarsProps = {
  * turns its wheels (spin from the measured speed, decorative steering from the track's curvature, D10), marks cars
  * within 6 m of each other semi-transparent and stacks their labels. Nothing in the loop allocates, apart
  * from the status report when a car is hidden or shown again.
+ *
+ * Each car is the realistic model, painted in its colour, once the model has loaded; until then, if it fails to load
+ * and on phones, it is the stand-in in the same colour (D10). The model loads in the background: nothing waits for it.
  */
-export function Cars({ cars, line, playback, shadows, onStatus }: CarsProps) {
+export function Cars({ cars, line, playback, shadows, phone, onStatus }: CarsProps) {
   const invalidate = useThree(state => state.invalidate);
   const drawn = useMemo(() => cars.filter((car): car is TracedCar => car.trace !== null), [cars]);
   const parts = useMemo(() => createStandInParts(), []);
   useEffect(() => () => disposeStandInParts(parts), [parts]);
+  const [model, setModel] = useState<CarModelState>({ status: 'loading' });
+  const template = carTemplateFor(phone, model);
+  const build = useMemo<BuildBody>(() => (template
+    ? (color, castShadow) => buildModelCar(template, color, castShadow)
+    : (color, castShadow) => buildStandInCar(parts, color, castShadow)), [template, parts]);
+  const modelLoaded = useCallback((loaded: CarTemplate) => setModel({ status: 'ready', template: loaded }), []);
+  const modelFailed = useCallback(() => setModel({ status: 'failed' }), []);
 
   const rigs = useRef(new Map<string, CarRig>());
   const register = useCallback((key: string, rig: CarRig | null) => {
@@ -128,15 +146,35 @@ export function Cars({ cars, line, playback, shadows, onStatus }: CarsProps) {
   });
 
   return <group name="cars">
-    {drawn.map(car => <Car key={car.key} carKey={car.key} color={car.color} label={car.label} lapTimeS={car.trace.lap_time_s} parts={parts} shadows={shadows} register={register}/>)}
+    {drawn.map(car => <Car key={car.key} carKey={car.key} color={car.color} label={car.label} lapTimeS={car.trace.lap_time_s} build={build} shadows={shadows} register={register}/>)}
+    {shouldLoadCarModel(phone) && <ErrorBoundary fallback={() => <CarModelFailed onFailed={modelFailed}/>}>
+      <Suspense fallback={null}><CarModel onLoaded={modelLoaded}/></Suspense>
+    </ErrorBoundary>}
   </group>;
 }
 
-type CarProps = { carKey: string; color: string; label: string; lapTimeS: number | null; parts: StandInParts; shadows: boolean; register: (key: string, rig: CarRig | null) => void };
+/**
+ * Loads the car model (once per page: drei caches it by URL) with the meshopt decoder and no Draco, checks it and
+ * reports it. It suspends while loading and throws if the file can't be loaded or used; both leave the stand-ins.
+ */
+function CarModel({ onLoaded }: { onLoaded: (template: CarTemplate) => void }) {
+  const { scene } = useGLTF(CAR_MODEL_URL, false, true);
+  const template = useMemo(() => prepareCarTemplate(scene), [scene]);
+  useEffect(() => { onLoaded(template); }, [template, onLoaded]);
+  return null;
+}
 
-/** One car: builds its objects once per colour and label, and hands them to the shared frame loop. */
-function Car({ carKey, color, label, lapTimeS, parts, shadows, register }: CarProps) {
-  const rig = useMemo(() => createRig(buildStandInCar(parts, color, shadows), label, color, lapTimeS), [parts, color, label, lapTimeS, shadows]);
+/** Shown by the error boundary when the model fails: reports it once (a boundary's fallback can't set state itself). */
+function CarModelFailed({ onFailed }: { onFailed: () => void }) {
+  useEffect(() => { onFailed(); }, [onFailed]);
+  return null;
+}
+
+type CarProps = { carKey: string; color: string; label: string; lapTimeS: number | null; build: BuildBody; shadows: boolean; register: (key: string, rig: CarRig | null) => void };
+
+/** One car: builds its objects once per body, colour and label, and hands them to the shared frame loop. */
+function Car({ carKey, color, label, lapTimeS, build, shadows, register }: CarProps) {
+  const rig = useMemo(() => createRig(build(color, shadows), label, color, lapTimeS), [build, color, label, lapTimeS, shadows]);
   useEffect(() => () => rig.dispose(), [rig]);
   useLayoutEffect(() => {
     register(carKey, rig);

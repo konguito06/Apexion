@@ -210,6 +210,7 @@ The spike showed that positions carry no side-to-side information (see Spike res
   - front wheels steer by δ = atan(3.6 m × κ(d)), clamped to ±20 °, where κ is the track curvature;
   - the viewer labels the steering as decoration.
 - **Stand-in car:** a low-poly car built from primitives, with the same wheel logic. It is used first during development, while the model loads, if loading fails, and on phones.
+- **Loading (task 7.5):** the cars start as stand-ins and switch to the model once drei's `useGLTF` (meshopt decoder, no Draco) has loaded and checked it. The loader sits in its own Suspense and error boundaries inside the scene, so nothing waits for it and a failed load leaves the stand-ins. A phone is the app's phone layout, `(max-width: 680px)`, read when the 3D view opens; phones never download the model. The file is in `public/`, referenced only from the lazily loaded scene chunk.
 - If no free model meets these conditions, implementation stops and asks before using the paid generic model.
 
 **Chosen model (task 7.4, checked 1 Jan 2027):** "Formula 1 2022 Car" by luis.adrian.villagrana, https://sketchfab.com/3d-models/formula-1-2022-car-65dcd974798f4f03be5cdf4f79e228d8, licensed CC BY 4.0. It ships as `frontend/public/models/f1-car.glb`, with its credits and list of changes in `frontend/public/models/CREDITS.md`. The checks:

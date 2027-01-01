@@ -1,5 +1,5 @@
-// A simple open-wheel car built from primitives: the car drawn until a realistic model is chosen and loaded
-// (tasks 7.4/7.5), and the fallback while it loads, if it fails and on phones. Imported only by the 3D scene.
+// A simple open-wheel car built from primitives: the car drawn while the realistic model (carModel.ts) loads, if it
+// fails to load and on phones. Imported only by the 3D scene.
 import { BoxGeometry, CylinderGeometry, Group, Mesh, MeshStandardMaterial, SphereGeometry, TorusGeometry, type BufferGeometry, type Material, type Object3D } from 'three';
 import { WHEEL_RADIUS_M } from './wheels';
 
