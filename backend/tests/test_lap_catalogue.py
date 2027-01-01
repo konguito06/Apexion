@@ -163,6 +163,48 @@ def test_a_lap_without_a_time_followed_by_a_much_later_lap_is_incomplete():
     assert ver_4.qualifying_phase == 1
 
 
+def garage_run(pit_out_duration=420.0):
+    """One driver's laps as Suzuka 2025 qualifying gives them: an in-lap (lap 3) ending in the pit lane at 124 s,
+    300 s in the garage, then a pit-out lap (lap 4) whose date_start is the pit exit and whose lap_duration counts
+    from the in-lap's end (300 s + its own 120 s), and a flying lap 5 starting where lap 4 really ends."""
+    drivers = [{"driver_number": 1, "name_acronym": "VER"}]
+    laps = [{"driver_number": 1, "lap_number": 3, "date_start": at(0), "lap_duration": 124.0, "is_pit_out_lap": False},
+            {"driver_number": 1, "lap_number": 4, "date_start": at(424), "lap_duration": pit_out_duration,
+             "is_pit_out_lap": True},
+            {"driver_number": 1, "lap_number": 5, "date_start": at(544), "lap_duration": 88.0, "is_pit_out_lap": False}]
+    return lc.build_catalogue("Q", drivers, laps, [], [])
+
+
+def test_a_lap_window_stops_at_the_next_lap_start_and_keeps_the_source_lap_time():
+    quali = garage_run()
+
+    out_lap = quali.lap("VER", 4)
+    assert out_lap.lap_time_s == 420.0  # the source's value, never changed
+    assert out_lap.window_s == 120.0 and out_lap.date_end == quali.lap("VER", 5).date_start
+    assert quali.lap("VER", 3).window_s == 124.0  # ends well before the next start: unchanged
+    assert quali.lap("VER", 5).window_s == 88.0  # no next lap: the lap time
+
+
+def test_a_lap_ending_before_the_next_lap_start_keeps_its_lap_time_as_window():
+    quali = garage_run(pit_out_duration=119.5)
+
+    assert quali.lap("VER", 4).window_s == 119.5
+
+
+def test_a_trace_of_such_a_lap_covers_its_window_and_notes_the_longer_lap_time():
+    quali = garage_run()
+    out_lap, in_lap = quali.lap("VER", 4), quali.lap("VER", 3)
+
+    assert lap_traces.source_lap(out_lap).lap_duration == 120.0  # /location and /car_data over the window only
+    assert lap_traces.window_note(out_lap, in_lap) == (
+        "OpenF1 gives this lap a time of 420.000 s, but the driver's next lap starts 120.000 s after this lap's "
+        "start, so the trace ends there. The lap time also counts the 300.0 s from the end of the previous lap to "
+        "this lap's start time.")
+    assert lap_traces.window_note(out_lap, None).endswith("so the trace ends there.")  # nothing to explain it with
+    assert lap_traces.window_note(in_lap, None) is None
+    assert lap_traces.window_note(garage_run(pit_out_duration=121.0).lap("VER", 4), in_lap) is None  # within 1 s
+
+
 def test_a_lap_without_a_start_is_incomplete():
     data = fixture("race_safety_car")
     data["laps"][0] = {**data["laps"][0], "date_start": None}

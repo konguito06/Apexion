@@ -28,9 +28,10 @@ from typing import Any
 from . import driving_events, lap_samples, openf1, track
 from .lap_catalogue import Catalogue, Lap, build_catalogue
 
-CACHE_SCHEMA = 3  # bump when a payload changes, so old files are ignored
+CACHE_SCHEMA = 4  # bump when a payload changes, so old files are ignored
 _SAFE_CODE = re.compile(r"^[A-Z0-9]{1,8}$")  # driver codes (or car numbers) that may name a cache file
 UNWRITTEN_TTL_SECONDS = 600.0
+WINDOW_NOTE_S = 1.0  # lap time longer than the window by more than this gets a note
 
 _clock = time.monotonic  # replaced in tests
 _memory: dict[tuple, tuple[float, dict]] = {}
@@ -105,9 +106,24 @@ def traceable_lap(catalogue: Catalogue, code: str, number: int, resolved: openf1
 
 
 def source_lap(lap: Lap) -> track.SourceLap:
-    """The lap as the track module describes laps, so its ``/location`` request is the one the track build makes."""
-    duration = lap.lap_time_s if lap.lap_time_s is not None else lap.window_s
-    return track.SourceLap(lap.driver_number, lap.lap, duration, lap.date_start)
+    """The lap's window as the track module describes laps, so the ``/location`` request of a lap whose window is
+    its lap time is the one the track build makes."""
+    return track.SourceLap(lap.driver_number, lap.lap, lap.window_s, lap.date_start)
+
+
+def window_note(lap: Lap, previous: Lap | None) -> str | None:
+    """A note when the source's lap time is more than ``WINDOW_NOTE_S`` longer than the lap's window (see
+    ``lap_catalogue``), saying where the trace ends and, when the times show it, where the extra time comes from."""
+    if lap.lap_time_s is None or lap.window_s is None or lap.lap_time_s - lap.window_s <= WINDOW_NOTE_S:
+        return None
+    note = (f"OpenF1 gives this lap a time of {lap.lap_time_s:.3f} s, but the driver's next lap starts "
+            f"{lap.window_s:.3f} s after this lap's start, so the trace ends there.")
+    if previous is not None and not previous.incomplete:
+        before = (lap.date_start - previous.date_end).total_seconds()
+        if before > 0 and abs(before + lap.window_s - lap.lap_time_s) <= WINDOW_NOTE_S:
+            note += (f" The lap time also counts the {before:.1f} s from the end of the previous lap to this lap's "
+                     "start time.")
+    return note
 
 
 def lap_trace(year: int, event: str, session: str | None, resolved: openf1.OpenF1Session, code: str, number: int,
@@ -124,7 +140,9 @@ def _build_trace(year: int, event: str, session: str | None, resolved: openf1.Op
                  client: openf1.OpenF1Client | None, multiviewer: openf1.OpenF1Client | None) -> tuple[dict, dict]:
     """The trace payload and the track payload it was measured on."""
     client = client or openf1.default_client()
-    lap = traceable_lap(session_catalogue(resolved, client), code, number, resolved)
+    catalogue = session_catalogue(resolved, client)
+    lap = traceable_lap(catalogue, code, number, resolved)
+    previous = catalogue.lap(lap.driver, lap.lap - 1)
     source = source_lap(lap)
     params = track.location_params(lap.driver_number, *track.lap_window(source))
     location = _rows(client.session_get(resolved, "location", params), "location")
@@ -163,7 +181,7 @@ def _build_trace(year: int, event: str, session: str | None, resolved: openf1.Op
         "events": events,
         "detection_rules": dict(driving_events.DETECTION_RULES),
         "sample_interval_s": {"position": lap_samples.median_interval(positions.t), "car": car_interval},
-        "notes": lap_samples.notes(positions, channels),
+        "notes": lap_samples.notes(positions, channels) + [note for note in [window_note(lap, previous)] if note],
         "data_source": trace_data_source(lap, geometry),
     }
     return payload, geometry

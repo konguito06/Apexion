@@ -234,8 +234,8 @@ def test_a_pit_in_lap_keeps_its_pit_lane_samples_flagged_with_a_distance_that_ne
     assert result.distance[-1] > result.distance[np.flatnonzero(off_line)[0]]
     assert (f"{off_line.sum()} position samples are in the pit lane, on the timing feed's separate pit-lane line: the "
             "run of samples more than 2.5 m from the track centreline that starts the window of a pit-out lap or "
-            "ends the window of a pit-in lap. They are flagged pit_lane, with distance still measured along the "
-            "track centreline." in ls.notes(result, []))
+            "ends the window of a pit-in lap, or any such run on either lasting more than 10 s. They are flagged "
+            "pit_lane, with distance still measured along the track centreline." in ls.notes(result, []))
 
 
 def test_a_pit_in_lap_entering_a_pit_lane_15_m_off_flags_it_to_the_end_of_the_window():
@@ -266,13 +266,21 @@ def test_a_pit_out_lap_starting_in_a_pit_lane_3_5_to_5_m_off_flags_it_from_the_w
     assert np.all(np.diff(result.distance) >= 0)
 
 
-def test_the_same_lap_without_the_pit_out_label_flags_nothing():
+def test_the_same_lap_without_a_pit_label_flags_nothing():
     shape = Shape(oval)
 
-    for labels in ({}, {"pit_in": True}):  # a pit-in lap flags only the run at the end of its window
-        result = ls.process_positions(pit_out_lap(shape), track_line(shape), **labels)
+    result = ls.process_positions(pit_out_lap(shape), track_line(shape))
 
-        assert not result.pit_lane.any() and result.dropped == 0
+    assert not result.pit_lane.any() and result.dropped == 0
+
+
+def test_on_a_pit_in_lap_the_same_lane_at_the_window_start_is_flagged_only_by_its_length():
+    shape = Shape(oval)
+    samples = pit_out_lap(shape)  # 12 s in the lane from the window start, then on the track to the end
+
+    result = ls.process_positions(samples, track_line(shape), pit_in=True)
+
+    assert result.pit_lane.tolist() == (offsets(shape, samples) > 2.5).tolist() and not result.pit_lane[-1]
 
 
 def test_a_sample_snapped_back_onto_the_line_inside_the_pit_lane_does_not_split_it():
@@ -300,19 +308,45 @@ def test_off_line_runs_survive_dips_of_up_to_two_samples():
     assert ls.off_line_runs([on, on]) == [] and ls.off_line_runs([2.5, 2.6]) == [(1, 1)]
 
 
+def off_line_between(shape, samples, start, end, metres):
+    """``samples`` moved ``metres`` to the left of the line between ``start`` and ``end`` seconds."""
+    episode = (samples.t > start) & (samples.t < end)
+    moved = samples.xyz.copy()
+    moved[episode, :2] += metres * shape.normal(SPEED * samples.t[episode])
+    return LapSamples(t=samples.t, xyz=moved, t_start=samples.t_start, t_end=samples.t_end), episode
+
+
 def test_an_off_line_episode_in_the_middle_of_a_pit_lap_is_not_flagged():
     shape = Shape(oval)
-    samples = pit_in_lap(shape, pit_lane_m=15.0)
-    episode = (samples.t > 10.0) & (samples.t < 11.0)  # a second 8 m off the line, on the track (Monaco 2024)
-    moved = samples.xyz.copy()
-    moved[episode, :2] += 8.0 * shape.normal(SPEED * samples.t[episode])
-    samples = LapSamples(t=samples.t, xyz=moved, t_start=samples.t_start, t_end=samples.t_end)
+    # a second 8 m off the line, on the track (Monaco 2024)
+    samples, episode = off_line_between(shape, pit_in_lap(shape, pit_lane_m=15.0), 10.0, 11.0, 8.0)
 
     result = ls.process_positions(samples, track_line(shape), pit_in=True)
 
     assert len(result.t) == len(samples.t) and result.dropped == 0
     assert not result.pit_lane[episode].any()
     assert result.pit_lane.tolist() == last_run(offsets(shape, samples) > 2.5).tolist() and result.pit_lane.sum() > 40
+
+
+def test_a_pit_lane_visit_in_the_middle_of_a_pit_lap_is_flagged_by_its_length():
+    shape = Shape(oval)
+    for lasting, flagged in ((9.0, False), (11.0, True), (30.0, True)):  # samples 8.5 s, 10.5 s, 29.5 s apart
+        samples, visit = off_line_between(shape, pit_in_lap(shape, pit_lane_m=15.0), 5.0, 5.0 + lasting, 15.0)
+
+        result = ls.process_positions(samples, track_line(shape), pit_in=True)
+
+        assert result.pit_lane[visit].all() == flagged and result.pit_lane[visit].any() == flagged
+        assert result.pit_lane[-1] and not result.pit_lane[samples.t < 5.0].any()
+        assert len(result.t) == len(samples.t)
+
+
+def test_a_long_off_line_run_on_a_lap_that_is_not_a_pit_lap_is_not_flagged():
+    shape = Shape(oval)
+    samples, _ = off_line_between(shape, flying(shape)[0], 5.0, 35.0, 15.0)
+
+    result = ls.process_positions(samples, track_line(shape))
+
+    assert not result.pit_lane.any() and result.dropped == 0
 
 
 def test_a_sample_200_m_off_in_the_middle_of_a_pit_lap_is_still_a_glitch():

@@ -22,7 +22,7 @@ The API SHALL expose `GET /api/sessions/{year}/{event}/lap-traces?session=<name>
 
 A valid lap has a lap time and is not deleted, incomplete, or a pit-in or pit-out lap. Lap and sector times the source does not provide SHALL be null, never estimated. When two valid laps have the same time, the earlier one is `fastest` (or the driver's `personal_best`).
 
-A lap's window runs from its start to its start plus its lap time. Without a lap time it ends at the same driver's next lap start, but only when that comes within twice the session's median lap time: a later next lap means the car stopped in between (in the garage, or for a red flag), so the lap's end is unknown and the lap is `incomplete`.
+A lap's window runs from its start to its start plus its lap time, but SHALL NOT run past the same driver's next lap start: a lap ends where the next one begins, even when the source's lap time is longer (the source can count a pit-out lap's time from the end of the previous lap, including the time in the garage before the lap's start). `lap_time_s` stays the source's value. Without a lap time it ends at the same driver's next lap start, but only when that comes within twice the session's median lap time: a later next lap means the car stopped in between (in the garage, or for a red flag), so the lap's end is unknown and the lap is `incomplete`.
 
 Neutralisation periods come from race control messages classified like the rest of the app (`race_control._classify`):
 - a safety car runs until "safety car in this lap", a VSC until "VSC ending", and a red flag until the next restart message ("... WILL RESUME ...") or, failing that, the next track-wide green flag;
@@ -45,6 +45,10 @@ Errors: 422 and 404 as in session resolution, and 503 when OpenF1 fails.
 #### Scenario: Deleted lap
 - **WHEN** race control deleted NOR's lap 5 time in qualifying
 - **THEN** that lap carries `deleted` and is not the session's `fastest`
+
+#### Scenario: Lap time longer than the lap
+- **WHEN** a pit-out lap starts at the pit exit with a 420 s lap time that counts 300 s in the garage before its start, and the driver's next lap starts 120 s after it
+- **THEN** its `lap_time_s` is 420 s and its window, and so its trace, covers the 120 s up to the next lap's start
 
 #### Scenario: In-lap before a break
 - **WHEN** a qualifying in-lap has no lap time and the driver's next lap starts in the next phase, twenty minutes later
@@ -93,7 +97,7 @@ Samples SHALL be the source's own samples. They are converted to metres, seconds
 
 Glitches and the pit lane:
 - Position samples implying a speed above 400 km/h SHALL be dropped as glitches. The implied speed is the straight-line distance between two samples over the time between them plus 0.2 s, because each timestamp is only good to about ±0.1 s. The largest set of samples in which no step between consecutive kept samples is too fast is kept, so a glitch is dropped rather than the good samples around it.
-- On laps labelled `pit_in` or `pit_out`, a position sample more than 2.5 m from the centreline is off the line. Consecutive off-line samples form a run; up to two consecutive samples back within 2.5 m inside a run SHALL NOT end it. On a `pit_out` lap the run containing the first sample of the lap window, and on a `pit_in` lap the run containing the last sample, SHALL be kept and returned with `pit_lane` true (a lap with both labels gets both). Other off-line runs SHALL NOT be flagged. Every other sample SHALL have `pit_lane` false.
+- On laps labelled `pit_in` or `pit_out`, a position sample more than 2.5 m from the centreline is off the line. Consecutive off-line samples form a run; up to two consecutive samples back within 2.5 m inside a run SHALL NOT end it. On a `pit_out` lap the run containing the first sample of the lap window, and on a `pit_in` lap the run containing the last sample, SHALL be kept and returned with `pit_lane` true (a lap with both labels gets both), and so SHALL any off-line run on either kind of lap that lasts more than 10 s (a pit-lane visit in the middle of the window). Other off-line runs SHALL NOT be flagged. Every other sample SHALL have `pit_lane` false.
 - Any position sample lying more than three track widths (36 m) from the centreline that is not flagged `pit_lane` SHALL also be dropped as a glitch, on every lap.
 - `notes` SHALL state how many samples were dropped, including when none were, and why.
 
@@ -103,7 +107,7 @@ Glitches and the pit lane:
 - positions are matched by the timing feed to a single reference line, so racing lines and side-by-side positions are not available;
 - along the track, positions are good to about ±0.1 s, which is several metres at speed.
 
-They are followed by the dropped count, then, when they apply: how many samples are in the pit lane, how many gaps between position samples are longer than 1 s (and the longest), and each channel the source does not publish for the lap.
+They are followed by the dropped count, then, when they apply: how many samples are in the pit lane, how many gaps between position samples are longer than 1 s (and the longest), each channel the source does not publish for the lap, and, when the lap time is more than 1 s longer than the lap's window, that the trace ends at the next lap's start (with the time from the end of the previous lap to this lap's start when it accounts for the difference).
 
 A channel whose values are all null SHALL be listed with `available` false, so clients show it as not published rather than as zero or closed.
 
@@ -134,6 +138,10 @@ A channel whose values are all null SHALL be listed with `available` false, so c
 #### Scenario: Pit-lane sample snapped onto the track line
 - **WHEN** a single position sample inside the pit lane of a `pit_in` lap lies on the centreline
 - **THEN** it is returned with `pit_lane` true, like the samples around it
+
+#### Scenario: Pit-lane visit in the middle of a pit lap
+- **WHEN** on a `pit_in` lap position samples lie 15 m from the centreline for 30 s in the middle of the window
+- **THEN** they are returned with `pit_lane` true
 
 #### Scenario: Off the line on the track during a pit lap
 - **WHEN** on a `pit_in` lap position samples lie 8 m from the centreline for a second in the middle of the lap

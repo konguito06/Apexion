@@ -2,10 +2,14 @@
 
 Inputs are OpenF1 rows, already fetched: ``/drivers``, ``/laps``, ``/race_control`` and ``/pit``.
 
-- **Lap window:** from ``date_start`` to ``date_start + lap_duration``. Without a lap time it ends at the same
-  driver's next lap start, provided that comes within twice the session's median lap time; later than that the car
-  stopped in between (in the garage, or for a red flag) and the lap's end is unknown. A lap with no end (or no start)
-  is ``incomplete``: it cannot be traced.
+- **Lap window:** from ``date_start`` to ``date_start + lap_duration``, but never past the same driver's next lap
+  start: a lap ends where the next one begins. The source's lap time can be longer than that window: in Suzuka 2025
+  qualifying, 76 pit-out laps have a ``lap_duration`` counted from the end of the previous lap, minutes before their
+  ``date_start`` (the time in the garage), so ``date_start + lap_duration`` runs up to 25.5 minutes into the laps that
+  follow. ``lap_time_s`` stays the source's value; only the window stops at the next lap. Without a lap time the
+  window ends at the next lap start, provided that comes within twice the session's median lap time; later than
+  that the car stopped in between (in the garage, or for a red flag) and the lap's end is unknown. A lap with no end
+  (or no start) is ``incomplete``: it cannot be traced.
 - **Pit and start laps:** ``pit_out`` from ``is_pit_out_lap``, ``pit_in`` from ``/pit`` ``lap_number``, and
   ``standing_start`` on lap 1 of a race or sprint.
 - **Neutralisations:** race control messages classified by ``race_control._classify`` give periods: safety car
@@ -86,7 +90,7 @@ class Lap:
 
     @property
     def window_s(self) -> float | None:
-        """The lap window's length in seconds (the lap time, or up to the next lap's start)."""
+        """The lap window's length in seconds: the lap time, but no further than the next lap's start."""
         return None if self.incomplete else (self.date_end - self.date_start).total_seconds()
 
     def has(self, label: str) -> bool:
@@ -130,13 +134,14 @@ def build_catalogue(session_code: str, drivers: list[dict], laps: list[dict], me
         if duration is not None and duration <= 0:
             duration = None
         end = None
+        following = parse_time((rows.get((number, lap_number + 1)) or {}).get("date_start"))
         if start is not None:
             if duration is not None:
                 end = start + timedelta(seconds=duration)
-            else:
-                following = parse_time((rows.get((number, lap_number + 1)) or {}).get("date_start"))
-                if following is not None and 0 < (following - start).total_seconds() <= longest:
-                    end = following
+                if following is not None and start < following < end:
+                    end = following  # the next lap has already begun
+            elif following is not None and 0 < (following - start).total_seconds() <= longest:
+                end = following
         lap = Lap(driver_number=number, driver=by_number[number].code, lap=lap_number, lap_time_s=duration,
                   sector_times_s=tuple(_float(row.get(f"duration_sector_{index}")) for index in (1, 2, 3)),
                   date_start=start, date_end=end)
