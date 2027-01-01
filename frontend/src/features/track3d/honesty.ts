@@ -29,3 +29,6 @@ export const CAR_MODEL_CREDIT = {
 
 /** The credit line exactly as the model's licence file words it. */
 export const CAR_MODEL_CREDIT_LINE = `This work is based on "${CAR_MODEL_CREDIT.title}" (${CAR_MODEL_CREDIT.titleUrl}) by ${CAR_MODEL_CREDIT.author} (${CAR_MODEL_CREDIT.authorUrl}) licensed under ${CAR_MODEL_CREDIT.licence} (${CAR_MODEL_CREDIT.licenceUrl})`;
+
+/** The 3D view's accessible name. A circuit the source doesn't name is left unnamed. */
+export const sceneLabel = (circuitName: string | null) => `3D view of ${circuitName ?? 'the circuit'}`;

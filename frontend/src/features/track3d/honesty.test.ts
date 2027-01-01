@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import credits from '../../../public/models/CREDITS.md?raw';
-import { CAR_MODEL_CREDIT, CAR_MODEL_CREDIT_LINE, DECORATIVE_ELEMENTS } from './honesty';
+import { CAR_MODEL_CREDIT, CAR_MODEL_CREDIT_LINE, DECORATIVE_ELEMENTS, sceneLabel } from './honesty';
 
 describe('honesty text', () => {
   it('keeps the front-wheel steering listed as decoration', () => {
@@ -17,5 +17,12 @@ describe('honesty text', () => {
     // CC BY asks for the changes to be indicated, in the file and in the app.
     expect(credits).toMatch(/## Changes made for Apexion/);
     expect(CAR_MODEL_CREDIT.changes).toMatch(/scaled, renamed, re-coloured and its wheels split/);
+  });
+});
+
+describe('sceneLabel', () => {
+  it('names the circuit, or leaves it unnamed when the source does', () => {
+    expect(sceneLabel('Example Oval')).toBe('3D view of Example Oval');
+    expect(sceneLabel(null)).toBe('3D view of the circuit');
   });
 });

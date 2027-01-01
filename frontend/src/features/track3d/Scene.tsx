@@ -6,6 +6,7 @@ import { Cars } from './Cars';
 import { CarStatusList, type CarStatus } from './CarStatusList';
 import { CornerLabels } from './CornerLabels';
 import { isPhoneScreen } from './device';
+import { sceneLabel } from './honesty';
 import { Kerbs } from './KerbMesh';
 import { circuitExtent, prepareCentreline, type Centreline, type CircuitExtent } from './geometry';
 import type { PlaybackTime } from './playback';
@@ -39,7 +40,7 @@ export default function Scene({ track, cars, playback, camera, reducedMotion }: 
   const follow = cars.find(car => car.key === camera.carKey) ?? null;
 
   return <>
-    <Canvas className="track3d-canvas" frameloop="demand" shadows={SHADOWS} dpr={[1, 2]} camera={{ fov: 45, near: ranges.near, far: ranges.far }} aria-label={`3D view of ${track.circuit_name}`}>
+    <Canvas className="track3d-canvas" frameloop="demand" shadows={SHADOWS} dpr={[1, 2]} camera={{ fov: 45, near: ranges.near, far: ranges.far }} aria-label={sceneLabel(track.circuit_name)}>
       <Circuit track={track} line={line} extent={extent} ranges={ranges}/>
       <Cars cars={cars} line={line} playback={playback} shadows={SHADOWS} phone={phone} onStatus={setStatuses}/>
       <CameraRig line={line} rotationDeg={track.rotation_deg} extent={extent} ranges={ranges} widthM={track.width_m}
