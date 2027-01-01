@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from . import data, evaluation, f1_account, openf1, race_control, track
+from . import data, evaluation, f1_account, lap_traces, openf1, race_control, track
 from .simulation import DEFAULT_BASELINE_PACE_SECONDS, DEFAULT_DEGRADATION_SECONDS_PER_LAP, DEFAULT_PIT_LOSS_SECONDS, Strategy, optimise_with_metadata, simulate
 
 app = FastAPI(title="Apexion API", version="0.1.0", description="Historical F1 data and transparent strategy simulation")
@@ -283,6 +283,114 @@ class TrackResponse(BaseModel):
     data_source: str
 
 
+class LapCatalogueDriver(BaseModel):
+    number: int
+    code: str
+    name: str | None
+    team: str | None
+    team_color: str | None
+
+
+class LapCatalogueLap(BaseModel):
+    driver: str
+    lap: int
+    lap_time_s: float | None
+    sector_times_s: list[float | None]
+    qualifying_phase: int | None
+    labels: list[str]
+
+
+class LapRef(BaseModel):
+    driver: str
+    lap: int
+
+
+class LapCatalogueResponse(BaseModel):
+    """The laps of a session to choose from. ``labels`` hold any of fastest, personal_best, pit_out, pit_in,
+    standing_start, safety_car, vsc, red_flag, deleted and incomplete; ``fastest`` names the fastest valid lap."""
+
+    year: int
+    event: str
+    session: str
+    drivers: list[LapCatalogueDriver]
+    laps: list[LapCatalogueLap]
+    fastest: LapRef | None
+    provider: str
+    data_source: str
+
+
+class LapTracePosition(BaseModel):
+    t_s: float
+    x: float
+    y: float
+    z: float | None
+    distance_m: float
+    pit_lane: bool
+
+
+class LapTraceCar(BaseModel):
+    t_s: float
+    speed_kph: int | float | None
+    gear: int | None
+    throttle_pct: int | float | None
+    brake: int | None
+    rpm: int | float | None
+    drs: int | None
+
+
+class LapTraceChannel(BaseModel):
+    name: str
+    unit: str
+    available: bool
+
+
+class LapTraceEvent(BaseModel):
+    type: str
+    t_s: float
+    distance_m: float
+    x: float
+    y: float
+    z: float | None
+    speed_kph: int | float | None
+    gear: int | None
+    corner: int | None
+    uncertainty_m: float | None
+
+
+class LapTraceIntervals(BaseModel):
+    position: float | None
+    car: float | None
+
+
+class LapTraceResponse(BaseModel):
+    """One lap's source samples from 2 s before its start to 2 s after its end, never resampled.
+
+    ``t_s`` is seconds from the lap start; ``x``/``y``/``z`` are metres in the track geometry's frame, and
+    ``distance_m`` is measured along the track centreline from the start/finish line (negative before it, never
+    decreasing). Car samples carry no distance: clients interpolate the position distances in time. ``brake`` is
+    1 when the source value is above 0, else 0. ``events`` are ordered by distance; ``detection_rules`` maps each
+    rule (brake, brake_on, ..., uncertainty_m) to a plain-language description.
+    """
+
+    year: int
+    event: str
+    session: str
+    driver: str
+    lap: int
+    lap_time_s: float | None
+    sector_times_s: list[float | None]
+    labels: list[str]
+    position: list[LapTracePosition]
+    car: list[LapTraceCar]
+    channels: list[LapTraceChannel]
+    events: list[LapTraceEvent]
+    detection_rules: dict[str, str]
+    sample_interval_s: LapTraceIntervals
+    notes: list[str]
+    provider: str
+    data_source: str
+
+
 def _source_error(feature: str, exc: Exception) -> str:
     if "not been loaded yet" in str(exc).lower() or "datanotloaded" in type(exc).__name__.lower():
         return f"FastF1 could not load {feature}. Check upstream availability; the current F1 timing feed may require F1_USERNAME and F1_PASSWORD."
@@ -452,6 +560,21 @@ def get_track(year: int, event: str, session: str = "R"):
     return openf1_response(year, event, session,
                            lambda resolved: track.session_track(year, event, session, resolved),
                            cached=lambda: track.cached_track(year, event, session))
+
+
+@app.get("/api/sessions/{year}/{event}/lap-traces", response_model=LapCatalogueResponse)
+def get_lap_catalogue(year: int, event: str, session: str = "R"):
+    return openf1_response(year, event, session,
+                           lambda resolved: lap_traces.session_catalogue_payload(year, event, session, resolved),
+                           cached=lambda: lap_traces.cached_catalogue(year, event, session))
+
+
+@app.get("/api/sessions/{year}/{event}/lap-traces/{driver}/{lap}", response_model=LapTraceResponse)
+def get_lap_trace(year: int, event: str, driver: str, lap: int, session: str = "R"):
+    return openf1_response(
+        year, event, session,
+        lambda resolved: lap_traces.session_trace_payload(year, event, session, driver, lap, resolved),
+        cached=lambda: lap_traces.cached_trace(year, event, session, driver, lap))
 
 
 @app.post("/api/simulations", response_model=SimulationResponse)

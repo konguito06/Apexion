@@ -150,6 +150,19 @@ def test_clean_laps_need_a_time_and_exclude_pit_out_and_pit_in_laps():
     assert [(lap.driver_number, lap.lap_number) for lap in clean] == [(4, 4), (1, 2)]
 
 
+def test_clean_laps_exclude_the_lap_before_a_pit_out_lap_not_the_lap_pit_names_in_qualifying():
+    # Monaco 2024 qualifying: /pit names the pit-out lap (dated at its start), and the in-lap is the one before.
+    rows = [
+        {"driver_number": 1, "lap_number": 1, "date_start": iso(0), "lap_duration": 88.0, "is_pit_out_lap": False},
+        {"driver_number": 1, "lap_number": 2, "date_start": iso(88), "lap_duration": 87.0, "is_pit_out_lap": False},
+        {"driver_number": 1, "lap_number": 3, "date_start": iso(175), "lap_duration": 100.0, "is_pit_out_lap": True},
+        {"driver_number": 1, "lap_number": 4, "date_start": iso(275), "lap_duration": 87.5, "is_pit_out_lap": False},
+    ]
+    pits = [{"driver_number": 1, "lap_number": 3, "date": iso(175.1)}]
+
+    assert [(lap.driver_number, lap.lap_number) for lap in track.clean_laps(rows, pits)] == [(1, 4), (1, 1)]
+
+
 def test_three_fastest_clean_laps_come_from_different_drivers():
     clean = [track.SourceLap(driver, lap, duration, BASE_TIME) for driver, lap, duration in
              ((1, 5, 86.9), (1, 6, 87.0), (4, 3, 87.1), (1, 7, 87.2), (81, 4, 87.3), (16, 2, 87.4))]
@@ -385,13 +398,16 @@ def no_real_multiviewer(monkeypatch):
 def test_geometry_is_built_from_the_three_fastest_clean_laps_fetched_through_the_client(tmp_path):
     shape = Shape(oval)
     laps, location = synthetic_session(shape)
-    pits = [{"driver_number": 1, "lap_number": 2}]  # 1's lap 2 would be the fastest, but it is an in-lap
+    for row in laps:  # 1's lap 2 would be the fastest, but it is an in-lap: lap 3 leaves the pit lane
+        if (row["driver_number"], row["lap_number"]) == (1, 3):
+            row["is_pit_out_lap"] = True
+    pits = [{"driver_number": 1, "lap_number": 2}]
     transport = SyntheticOpenF1(laps, location, pits)
 
     geometry = build(transport, tmp_path)
 
     # Laps 2-4 of each run are equally fast, so the earlier lap wins the tie; lap 1 is a pit-out lap.
-    assert [(lap.driver_number, lap.lap_number) for lap in geometry.laps] == [(1, 3), (4, 2), (81, 2)]
+    assert [(lap.driver_number, lap.lap_number) for lap in geometry.laps] == [(1, 4), (4, 2), (81, 2)]
     assert geometry.centreline.length == pytest.approx(shape.length, rel=0.002)
     location_calls = [call for call in transport.calls if "/location?" in call]
     assert len(location_calls) == 3
@@ -954,3 +970,33 @@ def test_suzuka_2025_qualifying_end_to_end_from_recorded_data(api):
     assert body["corners_source"] == "multiviewer" and body["rotation_deg"] == 49
     assert [corner["number"] for corner in corners] == list(range(1, 19))
     assert corners[0]["side"] == "right"
+
+
+def test_concurrent_requests_for_the_same_track_share_one_build(api, monkeypatch):
+    import threading
+    import time
+
+    _, transport = kidney_session()
+    api(transport)
+    real_build = track.build_geometry
+    builds = []
+
+    def slow_build(*args, **kwargs):
+        builds.append(1)
+        time.sleep(0.2)  # long enough for every other request to arrive while this one builds
+        return real_build(*args, **kwargs)
+
+    monkeypatch.setattr(track, "build_geometry", slow_build)
+    results = []
+
+    def request():
+        results.append(track.session_track(2025, "Japanese Grand Prix", "Q", SESSION))
+
+    threads = [threading.Thread(target=request) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert len(builds) == 1 and len(results) == 4
+    assert all(result == results[0] for result in results)

@@ -1,0 +1,335 @@
+{
+ "_source": "Synthetic race in OpenF1's shape (session 11420, Las Vegas 2026): drivers trimmed from the real /drivers response, laps, race control messages and pit stops written for the tests. VSC during lap 2, safety car from lap 3 to lap 5, LEC pits on lap 4, VER's lap 6 has no end.",
+ "drivers": [
+  {
+   "driver_number": 1,
+   "name_acronym": "NOR",
+   "first_name": "Lando",
+   "last_name": "Norris",
+   "full_name": "Lando NORRIS",
+   "broadcast_name": "L NORRIS",
+   "team_name": "McLaren",
+   "team_colour": "F47600"
+  },
+  {
+   "driver_number": 3,
+   "name_acronym": "VER",
+   "first_name": "Max",
+   "last_name": "Verstappen",
+   "full_name": "Max VERSTAPPEN",
+   "broadcast_name": "M VERSTAPPEN",
+   "team_name": "Red Bull Racing",
+   "team_colour": "4781D7"
+  },
+  {
+   "driver_number": 16,
+   "name_acronym": "LEC",
+   "first_name": "Charles",
+   "last_name": "Leclerc",
+   "full_name": "Charles LECLERC",
+   "broadcast_name": "C LECLERC",
+   "team_name": "Ferrari",
+   "team_colour": "ED1131"
+  }
+ ],
+ "laps": [
+  {
+   "session_key": 11420,
+   "driver_number": 1,
+   "lap_number": 1,
+   "date_start": "2026-11-22T04:03:46.118Z",
+   "lap_duration": 100.0,
+   "duration_sector_1": null,
+   "duration_sector_2": 40.0,
+   "duration_sector_3": 30.0,
+   "is_pit_out_lap": false
+  },
+  {
+   "session_key": 11420,
+   "driver_number": 1,
+   "lap_number": 2,
+   "date_start": "2026-11-22T04:05:26.118Z",
+   "lap_duration": null,
+   "duration_sector_1": null,
+   "duration_sector_2": null,
+   "duration_sector_3": null,
+   "is_pit_out_lap": false
+  },
+  {
+   "session_key": 11420,
+   "driver_number": 1,
+   "lap_number": 3,
+   "date_start": "2026-11-22T04:07:06.118Z",
+   "lap_duration": 100.0,
+   "duration_sector_1": 30.0,
+   "duration_sector_2": 40.0,
+   "duration_sector_3": 30.0,
+   "is_pit_out_lap": false
+  },
+  {
+   "session_key": 11420,
+   "driver_number": 1,
+   "lap_number": 4,
+   "date_start": "2026-11-22T04:08:46.118Z",
+   "lap_duration": 120.0,
+   "duration_sector_1": 36.0,
+   "duration_sector_2": 48.0,
+   "duration_sector_3": 36.0,
+   "is_pit_out_lap": false
+  },
+  {
+   "session_key": 11420,
+   "driver_number": 1,
+   "lap_number": 5,
+   "date_start": "2026-11-22T04:10:46.118Z",
+   "lap_duration": 120.0,
+   "duration_sector_1": 36.0,
+   "duration_sector_2": 48.0,
+   "duration_sector_3": 36.0,
+   "is_pit_out_lap": false
+  },
+  {
+   "session_key": 11420,
+   "driver_number": 1,
+   "lap_number": 6,
+   "date_start": "2026-11-22T04:12:46.118Z",
+   "lap_duration": 95.5,
+   "duration_sector_1": 28.65,
+   "duration_sector_2": 38.2,
+   "duration_sector_3": 28.65,
+   "is_pit_out_lap": false
+  },
+  {
+   "session_key": 11420,
+   "driver_number": 3,
+   "lap_number": 1,
+   "date_start": "2026-11-22T04:03:46.118Z",
+   "lap_duration": 101.0,
+   "duration_sector_1": null,
+   "duration_sector_2": 40.4,
+   "duration_sector_3": 30.3,
+   "is_pit_out_lap": false
+  },
+  {
+   "session_key": 11420,
+   "driver_number": 3,
+   "lap_number": 2,
+   "date_start": "2026-11-22T04:05:27.118Z",
+   "lap_duration": 100.0,
+   "duration_sector_1": 30.0,
+   "duration_sector_2": 40.0,
+   "duration_sector_3": 30.0,
+   "is_pit_out_lap": false
+  },
+  {
+   "session_key": 11420,
+   "driver_number": 3,
+   "lap_number": 3,
+   "date_start": "2026-11-22T04:07:07.118Z",
+   "lap_duration": 100.0,
+   "duration_sector_1": 30.0,
+   "duration_sector_2": 40.0,
+   "duration_sector_3": 30.0,
+   "is_pit_out_lap": false
+  },
+  {
+   "session_key": 11420,
+   "driver_number": 3,
+   "lap_number": 4,
+   "date_start": "2026-11-22T04:08:47.118Z",
+   "lap_duration": 120.0,
+   "duration_sector_1": 36.0,
+   "duration_sector_2": 48.0,
+   "duration_sector_3": 36.0,
+   "is_pit_out_lap": false
+  },
+  {
+   "session_key": 11420,
+   "driver_number": 3,
+   "lap_number": 5,
+   "date_start": "2026-11-22T04:10:47.118Z",
+   "lap_duration": 120.0,
+   "duration_sector_1": 36.0,
+   "duration_sector_2": 48.0,
+   "duration_sector_3": 36.0,
+   "is_pit_out_lap": false
+  },
+  {
+   "session_key": 11420,
+   "driver_number": 3,
+   "lap_number": 6,
+   "date_start": "2026-11-22T04:12:47.118Z",
+   "lap_duration": null,
+   "duration_sector_1": null,
+   "duration_sector_2": null,
+   "duration_sector_3": null,
+   "is_pit_out_lap": false
+  },
+  {
+   "session_key": 11420,
+   "driver_number": 16,
+   "lap_number": 1,
+   "date_start": "2026-11-22T04:03:46.118Z",
+   "lap_duration": 102.0,
+   "duration_sector_1": null,
+   "duration_sector_2": 40.8,
+   "duration_sector_3": 30.6,
+   "is_pit_out_lap": false
+  },
+  {
+   "session_key": 11420,
+   "driver_number": 16,
+   "lap_number": 2,
+   "date_start": "2026-11-22T04:05:28.118Z",
+   "lap_duration": 100.0,
+   "duration_sector_1": 30.0,
+   "duration_sector_2": 40.0,
+   "duration_sector_3": 30.0,
+   "is_pit_out_lap": false
+  },
+  {
+   "session_key": 11420,
+   "driver_number": 16,
+   "lap_number": 3,
+   "date_start": "2026-11-22T04:07:08.118Z",
+   "lap_duration": 100.0,
+   "duration_sector_1": 30.0,
+   "duration_sector_2": 40.0,
+   "duration_sector_3": 30.0,
+   "is_pit_out_lap": false
+  },
+  {
+   "session_key": 11420,
+   "driver_number": 16,
+   "lap_number": 4,
+   "date_start": "2026-11-22T04:08:48.118Z",
+   "lap_duration": 123.0,
+   "duration_sector_1": 36.9,
+   "duration_sector_2": 49.2,
+   "duration_sector_3": 36.9,
+   "is_pit_out_lap": false
+  },
+  {
+   "session_key": 11420,
+   "driver_number": 16,
+   "lap_number": 5,
+   "date_start": "2026-11-22T04:10:51.118Z",
+   "lap_duration": 120.0,
+   "duration_sector_1": 36.0,
+   "duration_sector_2": 48.0,
+   "duration_sector_3": 36.0,
+   "is_pit_out_lap": true
+  },
+  {
+   "session_key": 11420,
+   "driver_number": 16,
+   "lap_number": 6,
+   "date_start": "2026-11-22T04:12:51.118Z",
+   "lap_duration": 94.9,
+   "duration_sector_1": 28.47,
+   "duration_sector_2": 37.96,
+   "duration_sector_3": 28.47,
+   "is_pit_out_lap": false
+  }
+ ],
+ "race_control": [
+  {
+   "date": "2026-11-22T03:53:46.118Z",
+   "category": "Flag",
+   "flag": "GREEN",
+   "scope": "Track",
+   "message": "GREEN LIGHT - PIT EXIT OPEN",
+   "session_key": 11420,
+   "driver_number": null,
+   "lap_number": null,
+   "qualifying_phase": null
+  },
+  {
+   "date": "2026-11-22T04:06:16.118Z",
+   "category": "SafetyCar",
+   "flag": null,
+   "scope": "Track",
+   "message": "VIRTUAL SAFETY CAR DEPLOYED",
+   "session_key": 11420,
+   "driver_number": null,
+   "lap_number": null,
+   "qualifying_phase": null
+  },
+  {
+   "date": "2026-11-22T04:06:26.118Z",
+   "category": "SafetyCar",
+   "flag": null,
+   "scope": "Track",
+   "message": "VIRTUAL SAFETY CAR ENDING",
+   "session_key": 11420,
+   "driver_number": null,
+   "lap_number": null,
+   "qualifying_phase": null
+  },
+  {
+   "date": "2026-11-22T04:07:46.118Z",
+   "category": "Flag",
+   "flag": "DOUBLE YELLOW",
+   "scope": "Sector",
+   "sector": 12,
+   "message": "DOUBLE YELLOW IN TRACK SECTOR 12",
+   "session_key": 11420,
+   "driver_number": null,
+   "lap_number": null,
+   "qualifying_phase": null
+  },
+  {
+   "date": "2026-11-22T04:07:56.118Z",
+   "category": "SafetyCar",
+   "flag": null,
+   "scope": "Track",
+   "message": "SAFETY CAR DEPLOYED",
+   "session_key": 11420,
+   "driver_number": null,
+   "lap_number": null,
+   "qualifying_phase": null
+  },
+  {
+   "date": "2026-11-22T04:12:06.118Z",
+   "category": "SafetyCar",
+   "flag": null,
+   "scope": "Track",
+   "message": "SAFETY CAR IN THIS LAP",
+   "session_key": 11420,
+   "driver_number": null,
+   "lap_number": null,
+   "qualifying_phase": null
+  },
+  {
+   "date": "2026-11-22T04:12:36.118Z",
+   "category": "Flag",
+   "flag": "CLEAR",
+   "scope": "Track",
+   "message": "TRACK CLEAR",
+   "session_key": 11420,
+   "driver_number": null,
+   "lap_number": null,
+   "qualifying_phase": null
+  },
+  {
+   "date": "2026-11-22T04:13:06.118Z",
+   "category": "Drs",
+   "flag": null,
+   "scope": null,
+   "message": "DRS ENABLED",
+   "session_key": 11420,
+   "driver_number": null,
+   "lap_number": null,
+   "qualifying_phase": null
+  }
+ ],
+ "pit": [
+  {
+   "session_key": 11420,
+   "date": "2026-11-22T04:10:49.618Z",
+   "driver_number": 16,
+   "lap_number": 4,
+   "pit_duration": 22.4
+  }
+ ]
+}

@@ -12,6 +12,8 @@ from .data import _missing, _number, _seconds
 TRACK_STATUS = {"2": "yellow", "4": "safety_car", "5": "red_flag", "6": "vsc", "7": "vsc"}
 DRIVER_CODE = re.compile(r"\(([A-Z]{3})\)")
 PENALTY = re.compile(r"\b(\d+ SECOND (TIME|STOP/GO) PENALTY|DRIVE THROUGH PENALTY|STOP AND GO PENALTY|GRID PENALTY|DISQUALIFIED)\b")
+# Race control wrote "VIRTUAL SAFETY CAR" up to 2025 and writes "VSC" in 2026.
+VIRTUAL_SAFETY_CAR = re.compile(r"\b(VSC|VIRTUAL SAFETY CAR)\b")
 
 
 def _lap_at(time_seconds: float, lap_starts: list[tuple[int, float]]) -> int | None:
@@ -69,7 +71,7 @@ def track_periods(session: Any) -> list[dict]:
 def _classify(category: str, flag: str, message: str) -> str | None:
     upper = message.upper()
     if category == "SafetyCar":
-        if "VIRTUAL" in upper:
+        if VIRTUAL_SAFETY_CAR.search(upper):
             return "vsc_end" if "ENDING" in upper else "vsc"
         return "safety_car_end" if "IN THIS LAP" in upper else "safety_car"
     if flag == "RED":

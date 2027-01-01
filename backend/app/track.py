@@ -36,6 +36,7 @@ from typing import Any
 import numpy as np
 
 from . import openf1
+from .lap_catalogue import pit_in_laps
 from .track_geometry import (
     MIN_LAP_SAMPLES,
     Centreline,
@@ -54,7 +55,7 @@ MULTIVIEWER_URL = "https://api.multiviewer.app/api/v1"
 MULTIVIEWER_RETRIES = 2  # decoration only: give up sooner than for OpenF1
 MULTIVIEWER_TIMEOUT_SECONDS = 10.0
 CACHE_DIR = Path(__file__).resolve().parents[1] / ".cache" / "track"
-SCHEMA_VERSION = 1  # bump when the payload changes, so old files are ignored
+SCHEMA_VERSION = 2  # bump when the payload changes, so old files are ignored
 CORNERLESS_TTL_SECONDS = 600.0
 WIDTH_M = 12.0  # nominal, not measured
 COORDINATE_NOTE = (
@@ -66,6 +67,8 @@ log = logging.getLogger(__name__)
 _clock = time.monotonic  # replaced in tests
 _memory: dict[tuple[int, str, str], tuple[float, dict]] = {}
 _memory_guard = threading.Lock()
+_build_locks: dict[tuple[int, str, str], threading.Lock] = {}
+_build_locks_guard = threading.Lock()
 
 
 @dataclass(frozen=True)
@@ -108,11 +111,12 @@ class TrackGeometry:
 
 
 def clean_laps(laps: list[dict], pits: list[dict]) -> list[SourceLap]:
-    """Laps with a lap time and a start time that are neither pit-out nor pit-in laps, fastest first.
+    """Laps with a lap time and a start time that are neither pit-out nor pit-in laps (pit-in as the lap catalogue
+    finds them, ``lap_catalogue.pit_in_laps``), fastest first.
 
     Deleted laps count: their positions are matched to the same reference line as every other lap.
     """
-    pit_in = {(_int(row.get("driver_number")), _int(row.get("lap_number"))) for row in pits if isinstance(row, dict)}
+    pit_in = pit_in_laps(laps, pits)
     result = []
     for row in laps:
         if not isinstance(row, dict) or row.get("is_pit_out_lap"):
@@ -286,9 +290,24 @@ def cached_track(year: int, event: str, session: str | None) -> dict | None:
 def session_track(year: int, event: str, session: str | None, resolved: openf1.OpenF1Session,
                   client: openf1.OpenF1Client | None = None,
                   multiviewer: openf1.OpenF1Client | None = None) -> dict:
-    """Build the selection's track payload and cache it (disk only when final and with corners)."""
+    """Build the selection's track payload and cache it (disk only when final and with corners).
+
+    Concurrent requests for the same track share one build: the track route and several lap traces often ask at
+    once. Whoever waits gets the stored result; after a failed build the next caller tries again.
+    """
     client = client or openf1.default_client()
     key = cache_key(year, event, session)
+    with _build_locks_guard:
+        lock = _build_locks.setdefault(key, threading.Lock())
+    with lock:
+        stored = cached_track(year, event, session)
+        if stored is not None:
+            return stored
+        return _build_and_store(key, resolved, client, multiviewer)
+
+
+def _build_and_store(key: tuple[int, str, str], resolved: openf1.OpenF1Session, client: openf1.OpenF1Client,
+                     multiviewer: openf1.OpenF1Client | None) -> dict:
     geometry = build_geometry(resolved, client, multiviewer)
     payload = track_payload(resolved, geometry)
     final = client.is_final(resolved.date_end)
@@ -365,11 +384,7 @@ def _cache_path(key: tuple[int, str, str]) -> Path:
 
 def _read_disk(key: tuple[int, str, str]) -> dict | None:
     """A missing, partly written, corrupt, foreign or cornerless file is a miss and never served."""
-    try:
-        with _cache_path(key).open("r", encoding="utf-8") as handle:
-            entry = json.load(handle)
-    except (OSError, ValueError):
-        return None
+    entry = read_json(_cache_path(key))
     if not isinstance(entry, dict) or entry.get("schema") != SCHEMA_VERSION or entry.get("key") != list(key):
         return None
     payload = entry.get("track")
@@ -379,14 +394,29 @@ def _read_disk(key: tuple[int, str, str]) -> dict | None:
 
 
 def _write_disk(key: tuple[int, str, str], payload: dict) -> bool:
-    """Write to a temporary file in the same folder, then move it into place, so readers never see half."""
-    path = _cache_path(key)
+    return write_json(_cache_path(key), {"schema": SCHEMA_VERSION, "key": list(key), "track": payload})
+
+
+def read_json(path: Path) -> Any:
+    """A JSON cache file's content, or ``None`` when it is missing, partly written or corrupt."""
+    try:
+        with path.open("r", encoding="utf-8") as handle:
+            return json.load(handle)
+    except (OSError, ValueError):
+        return None
+
+
+def write_json(path: Path, entry: Any) -> bool:
+    """Write to a temporary file in the same folder, then move it into place, so readers never see half.
+
+    Returns ``False`` when it could not be written: caching is best effort, and callers keep the data in memory.
+    """
     temporary = None
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}.", suffix=".tmp")
         with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            json.dump({"schema": SCHEMA_VERSION, "key": list(key), "track": payload}, handle, separators=(",", ":"))
+            json.dump(entry, handle, separators=(",", ":"))
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temporary, path)
@@ -397,7 +427,7 @@ def _write_disk(key: tuple[int, str, str], payload: dict) -> bool:
                 os.unlink(temporary)
             except OSError:
                 pass
-        return False  # caching is best effort; the caller keeps the track in memory instead
+        return False
 
 
 def _label(session: openf1.OpenF1Session) -> str:
