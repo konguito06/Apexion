@@ -15,7 +15,7 @@ Credit line, exactly as the model's licence file gives it:
 CC BY 4.0 asks for changes to be indicated. `f1-car.glb` was made from the author's glTF with `npm run car-model -- <path/to/scene.gltf>` (`frontend/scripts/prepare-car-model.mjs`), which:
 
 - converted it to a single binary glTF (GLB);
-- turned it square to its wheels (the source sits about 1° off straight), scaled it to 5.6 m long and put it on the ground, facing +x;
+- turned it square to its wheels (the source sits about 1° off straight), scaled it to a 3.6 m wheelbase (front axle to rear axle, the 2022 regulation maximum) and put it on the ground, facing +x;
 - renamed every node, mesh and material to neutral names (`body`, `floor`, `driver`, `details`, `wheel-front-left`, `body-paint`, `tyre-rubber` and so on);
 - re-coloured it: the bodywork is one white material, `body-paint`, which the app paints in each lap's colour; the tyres are dark rubber; the wheel covers are grey with dark marks; the floor stays black;
 - split the wheels into four, each under its own node at the wheel's centre, so they can spin and the front ones steer, and moved the wheel nuts and front uprights with them;

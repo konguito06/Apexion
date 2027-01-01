@@ -6,8 +6,8 @@
 //
 // The source is only read, as data. The script is written for that one model: it checks the materials it expects and
 // stops if anything differs. What it does:
-// - turns the car square to its wheels (the source is yawed about 1°), scales it to 5.6 m long and puts it in the
-//   stand-in car's frame: facing +x, y up, left towards -z, middle of its length at x = 0, tyres touching y = 0;
+// - turns the car square to its wheels (the source is yawed about 1°), scales it to a 3.6 m wheelbase and puts it in
+//   the stand-in car's frame: facing +x, y up, left towards -z, middle of its length at x = 0, tyres touching y = 0;
 // - splits the wheel parts, which the source keeps in meshes spanning all four wheels, into four wheels, each under a
 //   node at its centre with no mesh of its own (so it spins about its axle, local z); the front wheels and their
 //   uprights sit under steering nodes at the same centres (so they turn about the vertical, local y);
@@ -27,8 +27,11 @@ import { MeshoptDecoder, MeshoptEncoder } from 'meshoptimizer';
 const frontend = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_OUTPUT = resolve(frontend, 'public', 'models', 'f1-car.glb');
 
-/** About the length of a modern car, and of the stand-in car (standInCar.ts). */
-const TARGET_LENGTH_M = 5.6;
+/**
+ * Front to rear axle: the 2022 regulations' maximum, which most cars use. The stand-in car (standInCar.ts) and the
+ * steering length (wheels.ts) use it too. The model's other proportions follow from it.
+ */
+const TARGET_WHEELBASE_M = 3.6;
 const MAX_TRIANGLES = 100_000;
 const MAX_BYTES = 5 * 1024 * 1024;
 /** A part counts as inside a wheel when it is this close to the wheel's own outline, in metres. */
@@ -98,7 +101,7 @@ const BRANDS = ['ferrari', 'mclaren', 'mcl', 'mercedes', 'red bull', 'redbull', 
 const SOURCE_NAME_PARTS = ['Mtl', 'Object_', 'Sketchfab_', 'GLTF_SceneRootNode', 'F1 79'];
 
 const CREDIT = 'This work is based on "Formula 1 2022 Car" (https://sketchfab.com/3d-models/formula-1-2022-car-65dcd974798f4f03be5cdf4f79e228d8) by luis.adrian.villagrana (https://sketchfab.com/luis.adrian.villagrana) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)';
-const CHANGES = 'Converted to GLB, squared to its wheels, scaled to 5.6 m long, renamed, re-coloured (white body paint, dark tyres, grey wheel covers), wheels split into four, texture coordinates dropped, welded, quantized and meshopt-compressed.';
+const CHANGES = 'Converted to GLB, squared to its wheels, scaled to a 3.6 m wheelbase, renamed, re-coloured (white body paint, dark tyres, grey wheel covers), wheels split into four, texture coordinates dropped, welded, quantized and meshopt-compressed.';
 
 function fail(message) {
   console.error(`prepare-car-model: ${message}`);
@@ -217,7 +220,7 @@ function wheelFrame(centres) {
   return { rows: [forward, up, across], origin: mean(centres), forward, across };
 }
 
-/** Rotates every part into the frame, scales it to TARGET_LENGTH_M and moves it onto the ground (in place). */
+/** Rotates every part into the frame, scales it to TARGET_WHEELBASE_M and moves it onto the ground (in place). */
 function align(parts, centres) {
   const frame = wheelFrame(centres);
   const rotate = p => frame.rows.map(row => dot(row, p));
@@ -228,7 +231,8 @@ function align(parts, centres) {
     }
   }
   const everything = boundsOf(parts.flatMap(part => Array.from({ length: part.positions.length / 3 }, (_, i) => vertex(part, i))));
-  const scale = TARGET_LENGTH_M / (everything.max[0] - everything.min[0]);
+  const [fl, fr, rl, rr] = centres.map(c => rotate(sub(c, frame.origin)));
+  const scale = TARGET_WHEELBASE_M / ((fl[0] + fr[0] - rl[0] - rr[0]) / 2);
   const tyres = parts.filter(part => part.role === 'tyre');
   let lowest = Infinity;
   for (const part of tyres) for (let i = 1; i < part.positions.length; i += 3) lowest = Math.min(lowest, part.positions[i]);
@@ -279,8 +283,8 @@ function assign(parts, centres) {
   const out = { wheels: WHEELS.map(() => []), uprights: WHEELS.map(() => []), groups: new Map(), moved: [] };
   const add = (list, part, triangles) => { if (triangles.length) list.push({ part, triangles }); };
 
-  // Wheel parts, and each wheel's outline: radius about its axle (z) and extent along it.
-  const outline = WHEELS.map(() => ({ radius: 0, zMin: Infinity, zMax: -Infinity }));
+  // Wheel parts, and each wheel's outline: radius about its axle (z), extent along it, and lowest point.
+  const outline = WHEELS.map(() => ({ radius: 0, zMin: Infinity, zMax: -Infinity, bottom: Infinity }));
   for (const part of parts.filter(p => WHEEL_ROLES.has(p.role))) {
     const split = WHEELS.map(() => []);
     for (let t = 0; t < triangleCount(part); t += 1) split[nearest(centroid(part, t), centres)].push(t);
@@ -290,6 +294,7 @@ function assign(parts, centres) {
         outline[i].radius = Math.max(outline[i].radius, Math.hypot(d[0], d[1]));
         outline[i].zMin = Math.min(outline[i].zMin, p[2]);
         outline[i].zMax = Math.max(outline[i].zMax, p[2]);
+        outline[i].bottom = Math.min(outline[i].bottom, p[1]);
       }
       add(out.wheels[i], part, triangles);
     });
@@ -449,6 +454,8 @@ async function main() {
     sizeM: { length: round(size.max[0] - size.min[0]), width: round(size.max[2] - size.min[2]), height: round(size.max[1] - size.min[1]), lowestY: round(size.min[1], 4) },
     wheels: Object.fromEntries(WHEELS.map((wheel, i) => [wheel.name, {
       centre: placement.centres[i].map(value => round(value)), radius: round(assigned.outline[i].radius), width: round(assigned.outline[i].zMax - assigned.outline[i].zMin),
+      // Axle height above the tyre's lowest point: the radius it rolls on, which sets the wheel spin.
+      rollingRadius: round(placement.centres[i][1] - assigned.outline[i].bottom, 4),
       triangles: assigned.wheels[i].reduce((sum, piece) => sum + piece.triangles.length, 0) + assigned.uprights[i].reduce((sum, piece) => sum + piece.triangles.length, 0),
     }])),
     wheelbaseM: round((fl[0] + fr[0] - rl[0] - rr[0]) / 2),

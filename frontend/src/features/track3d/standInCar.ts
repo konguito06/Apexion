@@ -13,13 +13,15 @@ export type CarBody = {
   spin: Object3D[];
   /** The front wheels' pivots, turning left as their rotation about local y increases. */
   steer: Object3D[];
+  /** The radius the tyres roll on (axle height above the ground), in metres, which turns speed into wheel spin. */
+  wheelRadius: number;
   /** This car's own materials (none are shared between cars), so one car can turn semi-transparent alone. */
   materials: MeshStandardMaterial[];
   /** Frees this car's own resources (its materials), not the geometry shared between cars. */
   dispose(): void;
 };
 
-// Dimensions of a modern car, roughly: 5.6 m long, 2.0 m wide, 3.6 m wheelbase.
+// Dimensions of a modern car, roughly: 5.6 m long, 2.0 m wide, 3.6 m wheelbase, 0.36 m tyre radius.
 const FRONT_AXLE_X = 1.75;
 const REAR_AXLE_X = -1.85;
 const FRONT_TYRE_WIDTH = 0.3;
@@ -135,7 +137,7 @@ export function buildStandInCar(parts: StandInParts, color: string, castShadow =
   wheel(REAR_AXLE_X, REAR_TRACK_Z, false);
   wheel(REAR_AXLE_X, -REAR_TRACK_Z, false);
 
-  return { object, spin, steer, materials, dispose: () => materials.forEach(material => material.dispose()) };
+  return { object, spin, steer, wheelRadius: WHEEL_RADIUS_M, materials, dispose: () => materials.forEach(material => material.dispose()) };
 }
 
 /** Rolls every wheel to `rollAngle` and turns the front wheels by `steerAngle` (radians, positive left; see CarBody). */

@@ -3,9 +3,10 @@ import { Box3, Color, Group, Mesh, MeshBasicMaterial, BoxGeometry, MeshStandardM
 // The loader and decoder drei's useGLTF uses, so the test reads the model the way the app does.
 import { GLTFLoader, MeshoptDecoder, type GLTF } from 'three-stdlib';
 import modelData from '../../../public/models/f1-car.glb?inline';
-import { buildModelCar, CAR_MODEL_PARTS, carTemplateFor, prepareCarTemplate, shouldLoadCarModel, type CarTemplate } from './carModel';
+import { buildModelCar, CAR_MODEL_PARTS, carTemplateFor, measureWheelRadius, prepareCarTemplate, shouldLoadCarModel, type CarTemplate } from './carModel';
 import { CAR_MODEL_CREDIT_LINE } from './honesty';
-import { buildStandInCar, createStandInParts, disposeStandInParts, OVERLAP_OPACITY, poseWheels, setCarOverlapped } from './standInCar';
+import { buildStandInCar, createStandInParts, disposeStandInParts, OVERLAP_OPACITY, poseWheels, setCarOverlapped, type CarBody } from './standInCar';
+import { WHEEL_RADIUS_M, wheelSpinRate } from './wheels';
 
 /** The shipped model's bytes, from the data URL Vite inlines for the test. */
 function modelBytes(): Uint8Array {
@@ -21,6 +22,12 @@ async function loadModel(): Promise<GLTF> {
 }
 
 const worldBox = (object: Object3D) => { object.updateWorldMatrix(true, true); return new Box3().setFromObject(object); };
+/** Front axle to rear axle, from the wheel nodes. */
+function wheelbase(car: Pick<CarBody, 'object' | 'spin'>): number {
+  car.object.updateMatrixWorld(true);
+  const x = car.spin.map(wheel => wheel.getWorldPosition(new Vector3()).x);
+  return (x[0] + x[1] - x[2] - x[3]) / 2;
+}
 
 let gltf: GLTF;
 let template: CarTemplate;
@@ -49,19 +56,22 @@ describe('the shipped car model', () => {
     expect(gltf.asset.copyright).toContain(CAR_MODEL_CREDIT_LINE);
   });
 
-  it('is in the stand-in car\'s frame: about as long, facing +x, centred, with its tyres on the ground', () => {
+  it('is in the stand-in car\'s frame: the same 3.6 m wheelbase, facing +x, centred, with its tyres on the ground', () => {
     const model = worldBox(template.scene);
     const parts = createStandInParts();
-    const standIn = worldBox(buildStandInCar(parts, '#ffffff').object);
+    const standIn = buildStandInCar(parts, '#ffffff');
+    const standInWheelbase = wheelbase(standIn);
     disposeStandInParts(parts);
+    // Scaled by its wheelbase (the 2022 maximum, which most cars use); the rest of its size follows.
+    expect(wheelbase(buildModelCar(template, '#ffffff'))).toBeCloseTo(3.6, 3);
+    expect(standInWheelbase).toBeCloseTo(3.6, 9);
     const size = model.getSize(new Vector3());
-    expect(size.x).toBeCloseTo(5.6, 2);
-    expect(Math.abs(size.x - standIn.getSize(new Vector3()).x)).toBeLessThan(0.1);
+    expect(size.x).toBeCloseTo(5.35, 1);
+    expect(size.z).toBeCloseTo(2.22, 1);
+    expect(size.y).toBeCloseTo(1.13, 1);
     expect(model.getCenter(new Vector3()).x).toBeCloseTo(0, 2);
     expect(Math.abs(model.getCenter(new Vector3()).z)).toBeLessThan(0.02);
     expect(model.min.y).toBeCloseTo(0, 2);
-    expect(size.z).toBeLessThan(2.4);
-    expect(size.y).toBeLessThan(1.25);
     // The front wing (low) is at +x, the rear wing (high) at -x.
     const body = worldBox(template.scene.getObjectByName('body')!);
     const slice = (x0: number, x1: number) => {
@@ -98,6 +108,8 @@ describe('model car', () => {
       expect(Math.abs(centre.y - hubs[i].y)).toBeLessThan(0.01);
       expect(box.min.y).toBeLessThan(0.005);
       expect(box.getSize(new Vector3()).y).toBeGreaterThan(0.7);
+      // Each axle stands its tyre's rolling radius above the tyre's lowest point.
+      expect(Math.abs(hubs[i].y - box.min.y - car.wheelRadius)).toBeLessThan(0.001);
     });
     car.steer.forEach(pivot => expect(car.spin.some(wheel => wheel.parent === pivot)).toBe(true));
     car.dispose();
@@ -150,6 +162,21 @@ describe('model car', () => {
   });
 });
 
+describe('wheel spin on the model', () => {
+  it('uses the tyre radius measured from the file, not the stand-in\'s', () => {
+    // Locked here: regenerating the model with other proportions must update this on purpose.
+    expect(template.wheelRadius).toBeGreaterThan(0.38);
+    expect(template.wheelRadius).toBeLessThan(0.385);
+    expect(template.wheelRadius).toBeCloseTo(measureWheelRadius(template.scene), 9);
+    const car = buildModelCar(template, '#ff8000');
+    expect(car.wheelRadius).toBe(template.wheelRadius);
+    // The tread then moves at the measured speed: ω × r = v.
+    expect(wheelSpinRate(180, car.wheelRadius) * car.wheelRadius).toBeCloseTo(50, 9);
+    expect(car.wheelRadius).not.toBe(WHEEL_RADIUS_M);
+    car.dispose();
+  });
+});
+
 describe('prepareCarTemplate', () => {
   it('refuses a model without the paint, the wheels or the steering nodes', () => {
     expect(() => prepareCarTemplate(new Group())).toThrow(/no "body-paint" material.*no "wheel-front-left" node/);
@@ -164,10 +191,26 @@ describe('prepareCarTemplate', () => {
     for (const name of CAR_MODEL_PARTS.wheels) { const wheel = new Group(); wheel.name = name; scene.add(wheel); }
     expect(() => prepareCarTemplate(scene)).toThrow(/"wheel-front-left" is not under "steer-front-left"/);
   });
+
+  it('refuses tyres that are not a car\'s size', () => {
+    const scene = new Group();
+    scene.add(new Mesh(new BoxGeometry(), new MeshStandardMaterial({ name: 'body-paint' })));
+    for (const name of CAR_MODEL_PARTS.wheels) {
+      const wheel = new Group();
+      wheel.name = name;
+      wheel.position.y = 0.05;
+      wheel.add(new Mesh(new BoxGeometry(0.1, 0.1, 0.1), new MeshStandardMaterial()));
+      const pivot = Object.entries(CAR_MODEL_PARTS.steering).find(([, front]) => front === name)?.[0];
+      if (pivot) { const steer = new Group(); steer.name = pivot; steer.add(wheel); scene.add(steer); } else scene.add(wheel);
+    }
+    // A 0.1 m box on a hub 0.05 m up: axle 0.05 m above the lowest point.
+    expect(measureWheelRadius(scene)).toBeCloseTo(0.05, 6);
+    expect(() => prepareCarTemplate(scene)).toThrow(/tyres measure 0\.050 m/);
+  });
 });
 
 describe('which car is drawn', () => {
-  const ready = { status: 'ready', template: { scene: new Group() } } as const;
+  const ready = { status: 'ready', template: { scene: new Group(), wheelRadius: 0.38 } } as const;
 
   it('draws the model once it has loaded, on a larger screen', () => {
     expect(carTemplateFor(false, ready)).toBe(ready.template);

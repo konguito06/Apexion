@@ -126,7 +126,7 @@ export function Cars({ cars, line, playback, shadows, phone, onStatus }: CarsPro
         rig.root.position.set(sample.x, sample.z, -sample.y); // track frame → three.js, as toThree
         rig.root.rotation.set(0, headingFromTangent(sample.tx, sample.ty), pitchFromSlope(sample.slope));
         const speed = channelsAt(drawn[i].trace.car, rig.time, rig.channels).speed_kph;
-        rig.wheelAngle = advanceWheelAngle(rig.wheelAngle, speed, rig.time - rig.lastTime);
+        rig.wheelAngle = advanceWheelAngle(rig.wheelAngle, speed, rig.time - rig.lastTime, rig.body.wheelRadius);
         poseWheels(rig.body, rig.wheelAngle, steeringAngle(sample.curvature));
       }
       rig.lastTime = rig.time;
